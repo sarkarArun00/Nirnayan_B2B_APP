@@ -1,3 +1,4 @@
+
 # Resolve react_native_pods.rb with node to allow for hoisting
 require Pod::Executable.execute_command('node', ['-p',
   'require.resolve(
@@ -19,17 +20,46 @@ target 'Nirnayan_B2B' do
 
   use_react_native!(
     :path => config[:reactNativePath],
-    # An absolute path to your application root.
     :app_path => "#{Pod::Config.instance.installation_root}/.."
   )
 
   post_install do |installer|
-    # https://github.com/facebook/react-native/blob/main/packages/react-native/scripts/react_native_pods.rb#L197-L202
     react_native_post_install(
       installer,
       config[:reactNativePath],
-      :mac_catalyst_enabled => false,
+      :mac_catalyst_enabled => false
       # :ccache_enabled => true
     )
+
+    # Required MapLibre React Native iOS setup
+    $MLRN.post_install(installer)
+
+    # Xcode 26 workaround for fmt consteval compilation error
+    fmt_base = File.join(
+      installer.sandbox.root,
+      'fmt',
+      'include',
+      'fmt',
+      'base.h'
+    )
+
+    if File.exist?(fmt_base)
+      content = File.read(fmt_base)
+
+      patched = content.gsub(
+        /^(\s*#\s*define FMT_USE_CONSTEVAL) 1\s*$/,
+        '\1 0'
+      )
+
+      if patched != content
+        File.chmod(0644, fmt_base)
+        File.write(fmt_base, patched)
+        puts 'Applied Xcode 26 fmt workaround'
+      else
+        puts 'fmt consteval setting was not changed; check fmt/base.h'
+      end
+    else
+      puts "fmt/base.h not found at: #{fmt_base}"
+    end
   end
 end

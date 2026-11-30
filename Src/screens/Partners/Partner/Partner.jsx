@@ -11,7 +11,6 @@ import {
   Dimensions,
   Modal,
   Switch,
-  Alert,
   RefreshControl,
 } from 'react-native';
 import Icon from 'react-native-vector-icons/Ionicons';
@@ -99,6 +98,43 @@ function Partner() {
     setDeleteModalVisible(true);
   };
 
+  // ✅ NEW: get clientId (change the AsyncStorage keys to match your login code)
+  const getClientId = async () => {
+    try {
+      const stored =
+        (await AsyncStorage.getItem('clientId')) ||
+        (await AsyncStorage.getItem('client_id'));
+      if (stored) return String(stored);
+
+      const userData = await AsyncStorage.getItem('userData'); // change key if different
+      if (userData) {
+        const parsed = JSON.parse(userData);
+        const id = parsed?.clientId ?? parsed?.client_id ?? parsed?.id;
+        if (id) return String(id);
+      }
+    } catch (e) {
+      console.log('getClientId error:', e);
+    }
+    return allPartners?.[0]?.client_id
+      ? String(allPartners[0].client_id)
+      : null;
+  };
+
+  // ✅ NEW: load cached partners from AsyncStorage
+  const getSavePartners = async () => {
+    try {
+      const stored = await AsyncStorage.getItem('savedPartners');
+      if (stored) setPartners(JSON.parse(stored));
+    } catch (e) {
+      console.log('getSavePartners error:', e);
+    }
+  };
+
+  // Show cached data instantly; useFocusEffect below does the API refresh
+  useEffect(() => {
+    getSavePartners();
+  }, []);
+
   useFocusEffect(
     useCallback(() => {
       fetchAllData();
@@ -109,10 +145,13 @@ function Partner() {
     }, []),
   );
 
+  // ✅ FIXED: partner rate master fetch enabled, all run in parallel
   const fetchAllData = async () => {
-    await fetchPartner();
-    await fetchTemplate();
-    //await fetchPartnerRateMaster();
+    await Promise.all([
+      fetchPartner(),
+      fetchTemplate(),
+      fetchPartnerRateMaster(),
+    ]);
   };
 
   const fetchPartner = async () => {
@@ -285,15 +324,6 @@ function Partner() {
   const handleGoBack = () => {
     navigation.goBack();
   };
-
-  useEffect(() => {
-    const loadData = async () => {
-      await getSavePartners(); // Load local data first
-      await fetchAllData(); // Then refresh from API
-    };
-
-    loadData();
-  }, []);
 
   const handleActionPress = label => {
     if (label === 'Download Rate') {
@@ -484,54 +514,59 @@ function Partner() {
     }
   };
 
+  // ✅ FIXED: validation, loading state, refresh list, close modal
   const handleAddPartner = async () => {
+    const cleanName = partnerName.trim();
+    const cleanAddress = address.trim();
+    const cleanPhone = phone.replace(/\D/g, '');
+
+    const nextErrors = {};
+    if (!cleanName) nextErrors.partnerName = 'Partner name is required';
+    if (!cleanAddress) nextErrors.address = 'Partner address is required';
+    if (!/^[0-9]{10}$/.test(cleanPhone))
+      nextErrors.phone = 'Enter a valid 10-digit phone number';
+
+    setErrors(nextErrors);
+    if (Object.keys(nextErrors).length > 0) return;
+
     try {
+      setIsAddingPartner(true);
+
       const payload = {
-        partner_name: partnerName.trim(),
-        partner_address: address.trim(),
-        partner_phone: phone.trim(),
+        partner_name: cleanName,
+        partner_address: cleanAddress,
+        partner_phone: cleanPhone,
         description: description.trim(),
       };
 
       const response = await ClientService.addNewPartner(payload);
 
-      if (response?.success && response?.status === 1) {
-        // Get previously saved partners
-        const storedPartners = await AsyncStorage.getItem('savedPartners');
+      if (response?.success && Number(response?.status) === 1) {
+        await fetchPartner(); // refreshes list AND AsyncStorage in the same shape
 
-        const partners = storedPartners ? JSON.parse(storedPartners) : [];
-
-        // Add new partner to local storage
-        const updatedPartners = [
-          ...partners,
-          {
-            ...payload,
-            savedAt: new Date().toISOString(),
-          },
-        ];
-
-        await AsyncStorage.setItem(
-          'savedPartners',
-          JSON.stringify(updatedPartners),
-        );
-
-        Alert.alert('Success', response.data || 'Partner added successfully');
-
-        // Clear form
+        setIsVisible(false);
+        setActiveAction(null);
         setPartnerName('');
         setPartnerAddress('');
         setPartnerPhone('');
         setDescription('');
+        setErrors({});
+
+        showAlert(response?.data || 'Partner added successfully', 'success');
       } else {
-        Alert.alert('Error', response?.data || 'Partner not added');
+        showAlert(response?.data || 'Partner not added', 'error');
       }
     } catch (error) {
-      console.log('Add Partner Error:', error);
-
-      Alert.alert(
-        'Error',
-        error.response?.data?.message || 'Something went wrong',
+      console.log(
+        'Add Partner Error:',
+        error?.response?.data || error?.message,
       );
+      showAlert(
+        error?.response?.data?.message || 'Something went wrong',
+        'error',
+      );
+    } finally {
+      setIsAddingPartner(false);
     }
   };
 
@@ -546,6 +581,7 @@ function Partner() {
     setErrors({});
   };
 
+  // ✅ FIXED: clientId now sent in payload + error handling
   const handleSave = async () => {
     let tempErrors = {};
 
@@ -572,41 +608,81 @@ function Partner() {
 
     setErrors({});
 
-    const payload = isEnabled
-      ? {
-          template_name: templateName,
+    const clientId = await getClientId();
+    if (!clientId) {
+      showAlert('Client ID not found. Please login again.', 'error');
+      return;
+    }
+
+    const statusValue = String(status) === '1' ? 1 : 0;
+
+    try {
+      if (isEnabled) {
+        const payload = {
+          clientId, // ✅ now sent
+          template_name: templateName.trim(),
           rate_type: rateType,
-          status: status == '1' ? 1 : 0,
+          status: statusValue,
+        };
+        console.log('Create Template Payload:', payload);
+
+        const response = await PartnerService.creatTemplateRate(payload);
+        if (Number(response?.status) === 1) {
+          showAlert(
+            response?.data || 'Template Created Successfully!',
+            'success',
+          );
+          setActiveAction(null);
+          setTemplateName('');
+          setRateType('');
+          setStatus('');
+          fetchAllData();
+        } else {
+          showAlert(
+            response?.data || response?.message || 'Failed to create template',
+            'error',
+          );
         }
-      : {
+      } else {
+        const payload = {
+          clientId,
           templateId: selectedTemplate,
           partnerId: selectedPartnerId,
           rateTypeId: rateType,
-          status: status == '1' ? 1 : 0,
+          status: statusValue,
         };
+        console.log('Create Partner Rate Payload:', payload);
 
-    if (isEnabled) {
-      try {
-        const response = await PartnerService.creatTemplateRate(payload);
-        if (response.status == 1) {
-          showAlert('Template Created Successfully!', 'success');
-          setActiveAction(null);
-          fetchAllData();
-        }
-      } catch (error) {
-        showAlert('Failed to create template', 'error');
-      }
-    } else {
-      try {
         const response = await PartnerService.creatPartnerRateMaster(payload);
-        if (response.status == 1) {
-          showAlert('Partner Rate Created Successfully!', 'success');
+        if (Number(response?.status) === 1) {
+          showAlert(
+            response?.data || 'Partner Rate Created Successfully!',
+            'success',
+          );
           setActiveAction(null);
+          setSelectedTemplate('');
+          setSelectedPartnerId('');
+          setRateType('');
+          setStatus('');
           fetchAllData();
+        } else {
+          showAlert(
+            response?.data ||
+              response?.message ||
+              'Failed to create Partner Rate',
+            'error',
+          );
         }
-      } catch (error) {
-        showAlert('Failed to create Partner Rate', 'error');
       }
+    } catch (error) {
+      console.log('Save error:', error?.response?.data || error?.message);
+      showAlert(
+        error?.response?.data?.message ||
+          (isEnabled
+            ? 'Failed to create template'
+            : 'Failed to create Partner Rate'),
+        'error',
+      );
     }
   };
 
@@ -649,24 +725,34 @@ function Partner() {
     setEditPartnerModal(true);
   };
 
+  // ✅ FIXED: try/catch added
   const onTemplateUpdate = async () => {
-    if (newTempName == '') {
+    if (!newTempName.trim()) {
       showAlert('Please enter new Template Name!', 'warning');
       return;
     }
-    const requestBody = {
-      id: editItem.id,
-      template_name: newTempName,
-      rate_type: editItem.rate_type,
-      status: editItem.status,
-    };
 
-    const response = await PartnerService.updateTemplateRate(requestBody);
-    if (response.status == 1) {
-      setEditPartnerModal(false);
-      showAlert('Template updated successfully!', 'success');
-      fetchAllData();
-    } else {
+    try {
+      const requestBody = {
+        id: editItem.id,
+        template_name: newTempName.trim(),
+        rate_type: editItem.rate_type,
+        status: editItem.status,
+      };
+
+      const response = await PartnerService.updateTemplateRate(requestBody);
+      if (Number(response?.status) === 1) {
+        setEditPartnerModal(false);
+        showAlert('Template updated successfully!', 'success');
+        fetchAllData();
+      } else {
+        showAlert(response?.message || 'Failed to update template', 'error');
+      }
+    } catch (error) {
+      console.log(
+        'Update template error:',
+        error?.response?.data || error?.message,
+      );
       showAlert('Failed to update template', 'error');
     }
   };
@@ -858,71 +944,74 @@ function Partner() {
             onScroll={handlePartnerScroll}
             scrollEventThrottle={200}
           >
-          {(showAllPartners
-            ? topPartners.slice(0, visiblePartnerCount)
-            : topPartners.slice(0, 3)
-          ).map((partner, index) => (
-            <View key={partner.id ?? index} style={styles.pefcard}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.partnerName}>{partner.name}</Text>
+            {(showAllPartners
+              ? topPartners.slice(0, visiblePartnerCount)
+              : topPartners.slice(0, 3)
+            ).map((partner, index) => (
+              <View key={partner.id ?? index} style={styles.pefcard}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.partnerName}>{partner.name}</Text>
 
-                <View
-                  style={[
-                    styles.statusBadge,
-                    partner.status === 'Active'
-                      ? styles.active
-                      : styles.inactive,
-                  ]}
-                >
-                  <Text
+                  <View
                     style={[
-                      styles.statusText,
-                      {
-                        color: partner.status === 'Active' ? '#00A651' : '#888',
-                      },
+                      styles.statusBadge,
+                      partner.status === 'Active'
+                        ? styles.active
+                        : styles.inactive,
                     ]}
                   >
-                    {partner.status}
-                  </Text>
+                    <Text
+                      style={[
+                        styles.statusText,
+                        {
+                          color:
+                            partner.status === 'Active' ? '#00A651' : '#888',
+                        },
+                      ]}
+                    >
+                      {partner.status}
+                    </Text>
+                  </View>
+
+                  <View style={styles.infoRow}>
+                    <Image
+                      source={require('../../../../assets/phone.png')}
+                      style={styles.pefIcon}
+                    />
+                    <Text style={styles.infoText}>{partner.phone}</Text>
+                  </View>
+
+                  <View style={styles.infoRow}>
+                    <Image
+                      source={require('../../../../assets/location.png')}
+                      style={styles.pefIcon}
+                    />
+                    <Text style={styles.infoText}>{partner.address}</Text>
+                  </View>
                 </View>
 
-                <View style={styles.infoRow}>
-                  <Image
-                    source={require('../../../../assets/phone.png')}
-                    style={styles.pefIcon}
-                  />
-                  <Text style={styles.infoText}>{partner.phone}</Text>
-                </View>
+                <View style={styles.actionIcons}>
+                  <TouchableOpacity
+                    onPress={() => handleEditPartner(partner.id)}
+                    activeOpacity={0.7}
+                  >
+                    <Image
+                      source={require('../../../../assets/edit.png')}
+                      style={styles.actionIcon}
+                    />
+                  </TouchableOpacity>
 
-                <View style={styles.infoRow}>
-                  <Image
-                    source={require('../../../../assets/location.png')}
-                    style={styles.pefIcon}
-                  />
-                  <Text style={styles.infoText}>{partner.address}</Text>
+                  <TouchableOpacity
+                    onPress={() => confirmDeletePartner(partner)}
+                  >
+                    <Image
+                      source={require('../../../../assets/delete.png')}
+                      style={styles.actionIcon}
+                    />
+                  </TouchableOpacity>
                 </View>
               </View>
-
-              <View style={styles.actionIcons}>
-                <TouchableOpacity
-                  onPress={() => handleEditPartner(partner.id)}
-                  activeOpacity={0.7}
-                >
-                  <Image
-                    source={require('../../../../assets/edit.png')}
-                    style={styles.actionIcon}
-                  />
-                </TouchableOpacity>
-
-                <TouchableOpacity onPress={() => confirmDeletePartner(partner)}>
-                  <Image
-                    source={require('../../../../assets/delete.png')}
-                    style={styles.actionIcon}
-                  />
-                </TouchableOpacity>
-              </View>
-            </View>
-          ))}
+            ))}
           </ScrollView>
 
           {/* Load next 5 */}
@@ -1032,7 +1121,7 @@ function Partner() {
                   <Text style={styles.pbTitle}>
                     {activeTab === 'partner'
                       ? item.partner_name
-                      : item.template_name}
+                      : item.templateName}
                   </Text>
 
                   <View
@@ -1372,6 +1461,11 @@ function Partner() {
                           value={templateName}
                           onChangeText={setTemplateName}
                         />
+                        {errors.templateName && (
+                          <Text style={GlobalStyles.errorText}>
+                            {errors.templateName}
+                          </Text>
+                        )}
                       </View>
 
                       <View style={GlobalStyles.inpBox}>
@@ -1390,6 +1484,11 @@ function Partner() {
                             <Picker.Item label="Percent" value="Percent" />
                           </Picker>
                         </View>
+                        {errors.rateType && (
+                          <Text style={GlobalStyles.errorText}>
+                            {errors.rateType}
+                          </Text>
+                        )}
                       </View>
 
                       <View style={GlobalStyles.inpBox}>
@@ -1408,6 +1507,11 @@ function Partner() {
                             <Picker.Item label="Inactive" value="0" />
                           </Picker>
                         </View>
+                        {errors.status && (
+                          <Text style={GlobalStyles.errorText}>
+                            {errors.status}
+                          </Text>
+                        )}
                       </View>
                     </>
                   ) : (
@@ -1423,6 +1527,29 @@ function Partner() {
                             selectedValue={selectedTemplate}
                             onValueChange={value => setSelectedTemplate(value)}
                             dropdownIconColor="#C2C2C2"
+                            mode="dropdown"
+                            style={styles.picker}
+                          >
+                            <Picker.Item
+                              label="Select Template"
+                              value=""
+                              color="#999"
+                            />
+                            {activeTemplates.map(item => (
+                              <Picker.Item
+                                key={String(item.id)}
+                                label={
+                                  item.templateName || `Template ${item.id}`
+                                }
+                                value={String(item.id)}
+                                color="#000"
+                              />
+                            ))}
+                          </Picker>
+                          {/* <Picker
+                            selectedValue={selectedTemplate}
+                            onValueChange={value => setSelectedTemplate(value)}
+                            dropdownIconColor="#C2C2C2"
                             style={styles.picker}
                           >
                             <Picker.Item label="Select Template" value="" />
@@ -1433,8 +1560,13 @@ function Partner() {
                                 value={item.id}
                               />
                             ))}
-                          </Picker>
+                          </Picker> */}
                         </View>
+                        {errors.selectedTemplate && (
+                          <Text style={GlobalStyles.errorText}>
+                            {errors.selectedTemplate}
+                          </Text>
+                        )}
                       </View>
 
                       <View style={GlobalStyles.inpBox}>
@@ -1482,6 +1614,11 @@ function Partner() {
                             <Picker.Item label="Percent" value="Percent" />
                           </Picker>
                         </View>
+                        {errors.rateType && (
+                          <Text style={GlobalStyles.errorText}>
+                            {errors.rateType}
+                          </Text>
+                        )}
                       </View>
 
                       <View style={GlobalStyles.inpBox}>
@@ -1500,6 +1637,11 @@ function Partner() {
                             <Picker.Item label="Inactive" value="0" />
                           </Picker>
                         </View>
+                        {errors.status && (
+                          <Text style={GlobalStyles.errorText}>
+                            {errors.status}
+                          </Text>
+                        )}
                       </View>
                     </>
                   )}
@@ -1940,6 +2082,11 @@ const styles = StyleSheet.create({
     paddingVertical: 15,
     color: '#888',
     fontSize: 12,
+  },
+  picker: {
+    color: '#000000',
+    height: 50,
+    width: '100%',
   },
   // Quick Actions
 });

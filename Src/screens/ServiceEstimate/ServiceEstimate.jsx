@@ -1,33 +1,50 @@
-import React, { useState, useEffect } from 'react';
-import { useNavigation } from '@react-navigation/native';
-import { View, Text, SafeAreaView, ScrollView, ImageBackground, TouchableOpacity, Image, StyleSheet, Modal, TextInput, PermissionsAndroid, Platform } from 'react-native';
+import React, { useState, useCallback } from 'react';
+import { useNavigation, useFocusEffect } from '@react-navigation/native';
+import {
+    View,
+    Text,
+    SafeAreaView,
+    ScrollView,
+    ImageBackground,
+    TouchableOpacity,
+    Image,
+    StyleSheet,
+    Modal,
+    TextInput,
+    PermissionsAndroid,
+    Platform,
+    RefreshControl,
+    Alert,
+} from 'react-native';
 import Icon from 'react-native-vector-icons/Ionicons';
-import { GlobalStyles } from '../../GlobalStyles';
 import Ionicons from 'react-native-vector-icons/Ionicons';
+import { GlobalStyles } from '../../GlobalStyles';
 import estimateService from "../../services/estimate_service";
 import SkeletonSpinner from "../../screens/SkeletonSpinner";
-import { Alert } from 'react-native';
 import RNFS from "react-native-fs";
 import DateTimePickerModal from "react-native-modal-datetime-picker";
 import { Picker } from '@react-native-picker/picker';
 
 function ServiceEstimate() {
+    const navigation = useNavigation();
 
     const [selectedEstimateNo, setSelectedEstimateNo] = useState(null);
     const [selectedId, setSelectedId] = useState(null);
-    const navigation = useNavigation();
     const [filterModalVisible, setFilterModalVisible] = useState(false);
     const [editModalVisible, setEditModalVisible] = useState(false);
-    // const [infoModalVisible, setInfoModalVisible] = useState(false);
-    // const [packageModalVisible, setPackageModalVisible] = useState(false);
-    const [testDetails, setTestDetails] = useState(null);
-    // const [transactionType, setTransactionType] = useState("");
+
     const [fromDate, setFromDate] = useState(null);
     const [toDate, setToDate] = useState(null);
     const [isDatePickerVisible, setDatePickerVisible] = useState(false);
     const [activeField, setActiveField] = useState(null);
     const [partner, setPartner] = useState([]);
     const [selectedPartners, setSelectedPartners] = useState("");
+
+    // allEstimates = full list from API, estimateData = list currently shown (after filter)
+    const [allEstimates, setAllEstimates] = useState([]);
+    const [estimateData, setEstimateData] = useState([]);
+    const [loading, setLoading] = useState(true);
+    const [refreshing, setRefreshing] = useState(false);
 
     const [errors, setErrors] = useState({
         partner: "",
@@ -36,9 +53,16 @@ function ServiceEstimate() {
         range: ""
     });
 
-    // const [filteredData, setFilteredData] = useState([]);
+    const rectangleLayout = [
+        { width: "100%", height: 120, borderRadius: 12 },
+    ];
 
-    const fetchTestDetails = async (investigations) => {
+    const emptyErrors = { partner: "", from: "", to: "", range: "" };
+
+    /* ------------------------------------------------------------------ */
+    /* Navigation / date picker helpers                                    */
+    /* ------------------------------------------------------------------ */
+    const fetchTestDetails = (investigations) => {
         navigation.navigate('ServiceInvestigations', {
             investigations: investigations,
         });
@@ -62,75 +86,70 @@ function ServiceEstimate() {
         hideDatePicker();
     };
 
-    const estimateData1 = [
-        {
-            estimateId: "SE/CL/250117/0007",
-            createdOn: "Yesterday",
-            clientName: "Arun Sarkar",
-            age: "45Y-0M-0D",
-            gender: "male",
-            partnerName: "Tarun Sana",
-            packageName: "Suswastham 17.0 - Pre Operative Check Up Basic Package",
-            rates: {
-                partnerRate: 550,
-                totalRate: 550,
-                grossMrp: 550,
-            }
-        },
-        {
-            estimateId: "SE/CL/250118/0012",
-            createdOn: "Today",
-            clientName: "Suman Dutta",
-            age: "30Y-2M-5D",
-            gender: "female",
-            partnerName: "Mitali Rana",
-            packageName: "Healthy Heart Full Screening Package",
-            rates: {
-                partnerRate: 1200,
-                totalRate: 1500,
-                grossMrp: 2000,
-            }
-        }
-    ];
-
-    const [estimateData, setEstimateData] = useState([]);
-
-    const rectangleLayout = [
-        { width: "100%", height: 120, borderRadius: 12 }, // main rectangle
-    ];
-    // api calling for get estimate start
-    useEffect(() => {
-        fetchEstimate();
-        // setEstimateData(estimateData1);
-    }, []);
-
-    const fetchEstimate = async () => {
+    /* ------------------------------------------------------------------ */
+    /* API calls                                                           */
+    /* ------------------------------------------------------------------ */
+    const fetchEstimate = async (isRefresh = false) => {
         try {
+            if (!isRefresh) setLoading(true);
+
             const response = await estimateService.getEstimate();
             console.log("API Response:", response);
 
             if (response.status == 1) {
-                if (Array.isArray(response.data) && response.data.length === 0) {
-                    navigation.navigate('NewEstimate', {
-                        isCollapsed: false,
-                    });
+                const list = Array.isArray(response.data) ? response.data : [];
+
+                // Redirect to NewEstimate only on first load, not on manual refresh
+                if (list.length === 0 && !isRefresh) {
+                    navigation.navigate('NewEstimate', { isCollapsed: false });
                     return;
                 }
-                setEstimateData(response.data);;
-            } else {
-                navigation.navigate('NewEstimate', {
-                    isCollapsed: false,
-                });
+
+                setAllEstimates(list);
+                setEstimateData(list);
+            } else if (!isRefresh) {
+                navigation.navigate('NewEstimate', { isCollapsed: false });
             }
         } catch (error) {
             console.log("API Error:", error);
+        } finally {
+            setLoading(false);
         }
     };
 
-    // api calling for get estimate end
+    const fetchPartnerMaster = async () => {
+        try {
+            const res = await estimateService.getAllPartnerMaster();
+            console.log("API Data:", res);
+            setPartner(res.data || []);
+        } catch (err) {
+            console.log("Fetch Error:", err);
+        }
+    };
 
-    // day,month and year calucation start
-    // 🔥 Function inside the same component
+    // Reload every time the screen gains focus
+    // (first open, and when coming back from NewEstimate etc.)
+    useFocusEffect(
+        useCallback(() => {
+            fetchEstimate();
+            fetchPartnerMaster();
+        }, [])
+    );
+
+    // Pull-to-refresh: reset filters and reload both APIs
+    const onRefresh = async () => {
+        setRefreshing(true);
+        setSelectedPartners("");
+        setFromDate(null);
+        setToDate(null);
+        setErrors(emptyErrors);
+        await Promise.all([fetchEstimate(true), fetchPartnerMaster()]);
+        setRefreshing(false);
+    };
+
+    /* ------------------------------------------------------------------ */
+    /* Date helpers                                                        */
+    /* ------------------------------------------------------------------ */
     const getRelativeDate = (dateString) => {
         const inputDate = new Date(dateString);
         const today = new Date();
@@ -140,25 +159,42 @@ function ServiceEstimate() {
         const diffMonths = Math.floor(diffDays / 30);
         const diffYears = Math.floor(diffMonths / 12);
 
-        // YEARS
         if (diffYears >= 1) {
             return diffYears === 1 ? "1 year ago" : `${diffYears} years ago`;
         }
-
-        // MONTHS
         if (diffMonths >= 1) {
             return diffMonths === 1 ? "1 month ago" : `${diffMonths} months ago`;
         }
-
-        // DAYS
         if (diffDays === 0) return "Today";
         if (diffDays === 1) return "Yesterday";
 
         return `${diffDays} days ago`;
     };
-    // day,month and year calucation start
 
-    // Delete Estimate Start
+    const calculateAgeFromDOB = (dobString) => {
+        const today = new Date();
+        const dob = new Date(dobString);
+
+        let years = today.getFullYear() - dob.getFullYear();
+        let months = today.getMonth() - dob.getMonth();
+        let days = today.getDate() - dob.getDate();
+
+        if (days < 0) {
+            months--;
+            const prevMonth = new Date(today.getFullYear(), today.getMonth(), 0);
+            days += prevMonth.getDate();
+        }
+
+        if (months < 0) {
+            years--;
+            months += 12;
+        }
+        return `${years}Y-${months}M-${days}D`;
+    };
+
+    /* ------------------------------------------------------------------ */
+    /* Delete                                                              */
+    /* ------------------------------------------------------------------ */
     const handleDelete = async (id) => {
         Alert.alert(
             "Confirm Delete",
@@ -174,12 +210,12 @@ function ServiceEstimate() {
 
                             if (res.status === 1) {
                                 Alert.alert("Deleted", "Estimate deleted successfully");
-                                fetchEstimate();   // ✅ use correct function
-                                setEditModalVisible(false); // close modal
+                                setEditModalVisible(false);
+                                // isRefresh = true so deleting the last item doesn't force a redirect
+                                await fetchEstimate(true);
                             } else {
                                 Alert.alert("Error", res.message || "Could not delete.");
                             }
-
                         } catch (err) {
                             console.log("Delete error:", err);
                             Alert.alert("Error", "Something went wrong while deleting.");
@@ -190,78 +226,65 @@ function ServiceEstimate() {
         );
     };
 
-    //  Delete Estimate End
+    /* ------------------------------------------------------------------ */
+    /* Download PDF                                                        */
+    /* ------------------------------------------------------------------ */
+    const requestStoragePermission = async () => {
+        if (Platform.OS !== 'android') return true;
+        // Android 10+ (API 29+) doesn't need WRITE_EXTERNAL_STORAGE for Downloads
+        if (Platform.Version >= 29) return true;
+
+        try {
+            const granted = await PermissionsAndroid.request(
+                PermissionsAndroid.PERMISSIONS.WRITE_EXTERNAL_STORAGE,
+                {
+                    title: "Storage Permission",
+                    message: "App needs access to storage to save the estimate PDF.",
+                    buttonPositive: "Allow",
+                    buttonNegative: "Cancel",
+                }
+            );
+            return granted === PermissionsAndroid.RESULTS.GRANTED;
+        } catch (err) {
+            console.log("Permission error:", err);
+            return false;
+        }
+    };
 
     const handleDownload = async () => {
         try {
+            const hasPermission = await requestStoragePermission();
+            if (!hasPermission) {
+                Alert.alert("Permission required", "Storage permission is needed to save the PDF.");
+                return;
+            }
+
             const base64Pdf = await estimateService.downloadEstimatePdf(selectedId);
 
-            console.log("PDF DATA:", base64Pdf);
+            const safeName = String(selectedEstimateNo).replace(/\//g, "_");
 
-            // Replace slashes in filename
-            const safeName = selectedEstimateNo.replace(/\//g, "_");
+            // iOS has no public Downloads directory, so use the Documents directory there
+            const baseDir = Platform.OS === 'android'
+                ? RNFS.DownloadDirectoryPath
+                : RNFS.DocumentDirectoryPath;
 
-            const filePath = `${RNFS.DownloadDirectoryPath}/${safeName}.pdf`;
+            const filePath = `${baseDir}/${safeName}.pdf`;
 
             await RNFS.writeFile(filePath, base64Pdf, "base64");
 
             Alert.alert("Success", `PDF saved:\n${filePath}`);
-
         } catch (error) {
             console.log(error);
             Alert.alert("Error", "Failed to save PDF.");
         }
     };
 
-    //  download Estimate End
-
-    // start calculate DOB 
-    const calculateAgeFromDOB = (dobString) => {
-        const today = new Date();
-        const dob = new Date(dobString);
-
-        let years = today.getFullYear() - dob.getFullYear();
-        let months = today.getMonth() - dob.getMonth();
-        let days = today.getDate() - dob.getDate();
-
-        // FIX DAYS BELOW ZERO
-        if (days < 0) {
-            months--;
-            const prevMonth = new Date(today.getFullYear(), today.getMonth(), 0);
-            days += prevMonth.getDate();
-        }
-
-        // FIX MONTHS BELOW ZERO
-        if (months < 0) {
-            years--;
-            months += 12;
-        }
-        return `${years}Y-${months}M-${days}D`;
-    };
-    // end calculate DOB
-
-    //  call Partner Api start
-    useEffect(() => {
-        fetchPartnerMaster();
-    }, []);
-
-    const fetchPartnerMaster = async () => {
-        try {
-            const res = await estimateService.getAllPartnerMaster();
-            console.log("API Data:", res);
-            setPartner(res.data);
-
-        } catch (err) {
-            console.log("Fetch Error:", err);
-        } finally {
-        }
-    };
-    // Call Partner Api End
-
-    // filter start
+    /* ------------------------------------------------------------------ */
+    /* Filter                                                              */
+    /* ------------------------------------------------------------------ */
     const validateForm = () => {
         let valid = true;
-        let newErrors = { partner: "", from: "", to: "", range: "" };
+        let newErrors = { ...emptyErrors };
 
         if (!selectedPartners) {
             newErrors.partner = "Partner is required";
@@ -287,16 +310,20 @@ function ServiceEstimate() {
         return valid;
     };
 
-
     const handleApply = () => {
         if (!validateForm()) return;
-        console.log(estimateData);
-        console.log(selectedPartners);
-        const filtered = estimateData.filter(item => {
-            const itemDate = new Date(item.createdAt);
-            const isDateMatch = itemDate >= fromDate && itemDate <= toDate;
-            const isPartnerMatch = item.partnerName == selectedPartners;
 
+        // Cover the full "from" and "to" days
+        const start = new Date(fromDate);
+        start.setHours(0, 0, 0, 0);
+        const end = new Date(toDate);
+        end.setHours(23, 59, 59, 999);
+
+        // Always filter from the full list, never from the already-filtered one
+        const filtered = allEstimates.filter(item => {
+            const itemDate = new Date(item.createdAt);
+            const isDateMatch = itemDate >= start && itemDate <= end;
+            const isPartnerMatch = item.partnerName == selectedPartners;
             return isDateMatch && isPartnerMatch;
         });
 
@@ -304,12 +331,31 @@ function ServiceEstimate() {
         setEstimateData(filtered);
     };
 
-    // filter end
+    const handleClearFilter = () => {
+        setSelectedPartners("");
+        setFromDate(null);
+        setToDate(null);
+        setErrors(emptyErrors);
+        setEstimateData(allEstimates);
+        setFilterModalVisible(false);
+    };
 
-
+    /* ------------------------------------------------------------------ */
+    /* Render                                                              */
+    /* ------------------------------------------------------------------ */
     return (
-        <SafeAreaView style={{ flex: 1, }}>
-            <ScrollView style={{ flex: 1, }}>
+        <SafeAreaView style={{ flex: 1 }}>
+            <ScrollView
+                style={{ flex: 1 }}
+                refreshControl={
+                    <RefreshControl
+                        refreshing={refreshing}
+                        onRefresh={onRefresh}
+                        colors={['#00A635']}
+                        tintColor="#00A635"
+                    />
+                }
+            >
                 <ImageBackground
                     source={require('../../../assets/partnerbg.png')}
                     style={GlobalStyles.background}
@@ -342,9 +388,9 @@ function ServiceEstimate() {
                             style={GlobalStyles.searchinput}
                         />
                     </View>
-                    <View style={{ flexDirection: 'row', gap: 5, }}>
+                    <View style={{ flexDirection: 'row', gap: 5 }}>
                         <TouchableOpacity style={GlobalStyles.newEstimate} onPress={() => navigation.navigate('NewEstimate')}>
-                            <Image source={require('../../../assets/new-est.png')} style={{ width: 22, height: 22, objectFit: 'contain', }} />
+                            <Image source={require('../../../assets/new-est.png')} style={{ width: 22, height: 22, objectFit: 'contain' }} />
                         </TouchableOpacity>
                         <TouchableOpacity style={GlobalStyles.filterButton} onPress={() => setFilterModalVisible(true)}>
                             <Icon name="options-outline" size={24} color="#fff" />
@@ -352,7 +398,7 @@ function ServiceEstimate() {
                     </View>
                 </View>
 
-                {estimateData.length === 0 ? (
+                {loading ? (
                     <View style={{ flex: 1 }}>
                         <SkeletonSpinner
                             items={5}
@@ -364,16 +410,25 @@ function ServiceEstimate() {
                             }}
                         />
                     </View>
+                ) : estimateData.length === 0 ? (
+                    <Text style={styles.emptyText}>No estimates found</Text>
                 ) : (
                     estimateData.map((item, index) => (
-                        <View key={index} style={{ paddingHorizontal: 16, paddingTop: 20 }}>
+                        <View key={item.id ?? index} style={{ paddingHorizontal: 16, paddingTop: 20 }}>
                             <Text style={styles.crestedText}>Created {getRelativeDate(item.createdAt)}</Text>
 
                             <View style={styles.patCard}>
                                 {/* Header */}
                                 <View style={styles.patHeader}>
                                     <Text style={styles.patHeaderRefId}>{item.estimateNo}</Text>
-                                    <TouchableOpacity style={styles.headerButton} onPress={() => { setSelectedId(item.id); setSelectedEstimateNo(item.estimateNo); setEditModalVisible(true); }}>
+                                    <TouchableOpacity
+                                        style={styles.headerButton}
+                                        onPress={() => {
+                                            setSelectedId(item.id);
+                                            setSelectedEstimateNo(item.estimateNo);
+                                            setEditModalVisible(true);
+                                        }}
+                                    >
                                         <Icon name="ellipsis-vertical" size={18} color="#000" />
                                     </TouchableOpacity>
                                 </View>
@@ -400,21 +455,17 @@ function ServiceEstimate() {
                                 {/* Package Info */}
                                 <View style={styles.packageSection}>
                                     <Text style={styles.packageTitle}> {item?.investigations?.[0]?.testName ?? "No Tests Added"}</Text>
-                                    {/* <TouchableOpacity onPress={() => fetchTestDetails(item.investigations[0].testCode)}> */}
                                     {item.investigations?.length > 1 ? (
-                                        // ➤ More than 1 test → show +N
                                         <TouchableOpacity onPress={() => fetchTestDetails(item.investigations)}>
                                             <Text style={{ fontSize: 14, color: "#1c9e43ff" }}>
                                                 +{item.investigations.length - 1}
                                             </Text>
                                         </TouchableOpacity>
                                     ) : (
-                                        // ➤ Only 1 test → show eye icon
                                         <TouchableOpacity onPress={() => fetchTestDetails(item.investigations)}>
                                             <Ionicons name="eye" size={22} color="#B8B8B8" />
                                         </TouchableOpacity>
                                     )}
-                                    {/* </TouchableOpacity> */}
                                 </View>
 
                                 {/* Partner Rates */}
@@ -440,7 +491,6 @@ function ServiceEstimate() {
                     ))
                 )}
 
-
                 {/* Filter Modal */}
                 <Modal
                     transparent={true}
@@ -450,7 +500,6 @@ function ServiceEstimate() {
                 >
                     <View style={GlobalStyles.modalOverlay}>
                         <View style={GlobalStyles.modalContainer}>
-                            {/* Close Button */}
                             <TouchableOpacity
                                 style={GlobalStyles.modalClose}
                                 onPress={() => setFilterModalVisible(false)}
@@ -496,7 +545,6 @@ function ServiceEstimate() {
                                         <Text style={{ color: "#9A9A9A" }}>
                                             {fromDate ? fromDate.toLocaleDateString() : "Select Date"}
                                         </Text>
-
                                         <Image
                                             source={require("../../../assets/mdl-calender.png")}
                                             style={[GlobalStyles.calenderIcon, { width: 18, height: 18, tintColor: "#00A651" }]}
@@ -516,7 +564,6 @@ function ServiceEstimate() {
                                         <Text style={{ color: "#9A9A9A" }}>
                                             {toDate ? toDate.toLocaleDateString() : "Select Date"}
                                         </Text>
-
                                         <Image
                                             source={require("../../../assets/mdl-calender.png")}
                                             style={[GlobalStyles.calenderIcon, { width: 18, height: 18, tintColor: "#00A651" }]}
@@ -544,12 +591,18 @@ function ServiceEstimate() {
                                     <Text style={GlobalStyles.applyBtnText}>Apply</Text>
                                 </TouchableOpacity>
 
+                                <TouchableOpacity
+                                    style={[GlobalStyles.applyBtn, { backgroundColor: '#999', marginTop: 10 }]}
+                                    onPress={handleClearFilter}
+                                >
+                                    <Text style={GlobalStyles.applyBtnText}>Clear</Text>
+                                </TouchableOpacity>
                             </ScrollView>
                         </View>
                     </View>
                 </Modal>
 
-                {/* Edit Delete Print Modal */}
+                {/* Download / Delete Modal */}
                 <Modal
                     transparent={true}
                     visible={editModalVisible}
@@ -558,7 +611,6 @@ function ServiceEstimate() {
                 >
                     <View style={GlobalStyles.modalOverlay}>
                         <View style={GlobalStyles.modalContainer}>
-                            {/* Close Button */}
                             <TouchableOpacity
                                 style={GlobalStyles.modalClose}
                                 onPress={() => setEditModalVisible(false)}
@@ -566,22 +618,16 @@ function ServiceEstimate() {
                                 <Text style={GlobalStyles.closeIcon}>✕</Text>
                             </TouchableOpacity>
 
-                            <View style={{ flexDirection: 'row', justifyContent: 'center', justifyContent: 'space-around', }}>
-                                {/* <TouchableOpacity>
-                                    <View style={styles.editIcon}>
-                                        <Image source={require('../../../assets/estimate-edit.png')} style={{ width: 28, height: 28, objectFit: 'contain', }} />
-                                    </View>
-                                    <Text style={styles.editModalText}>Edit</Text>
-                                </TouchableOpacity> */}
+                            <View style={{ flexDirection: 'row', justifyContent: 'space-around' }}>
                                 <TouchableOpacity onPress={handleDownload}>
                                     <View style={styles.printIcon}>
-                                        <Image source={require('../../../assets/estimate-print.png')} style={{ width: 28, height: 28, objectFit: 'contain', }} />
+                                        <Image source={require('../../../assets/estimate-print.png')} style={{ width: 28, height: 28, objectFit: 'contain' }} />
                                     </View>
                                     <Text style={styles.editModalText}>Download</Text>
                                 </TouchableOpacity>
                                 <TouchableOpacity onPress={() => handleDelete(selectedId)}>
                                     <View style={styles.deleteIcon}>
-                                        <Image source={require('../../../assets/estimate-delete.png')} style={{ width: 28, height: 28, objectFit: 'contain', }} />
+                                        <Image source={require('../../../assets/estimate-delete.png')} style={{ width: 28, height: 28, objectFit: 'contain' }} />
                                     </View>
                                     <Text style={styles.editModalText}>Delete</Text>
                                 </TouchableOpacity>
@@ -589,17 +635,21 @@ function ServiceEstimate() {
                         </View>
                     </View>
                 </Modal>
-
-
             </ScrollView>
         </SafeAreaView>
-    )
+    );
 }
 
-export default ServiceEstimate
-
+export default ServiceEstimate;
 
 const styles = StyleSheet.create({
+    emptyText: {
+        textAlign: 'center',
+        marginTop: 40,
+        fontFamily: 'Poppins-Regular',
+        fontSize: 14,
+        color: '#818181',
+    },
     crestedText: {
         fontFamily: 'Poppins-Regular',
         fontSize: 14,
@@ -698,15 +748,6 @@ const styles = StyleSheet.create({
         lineHeight: 14,
         paddingRight: 10,
     },
-    addTestBtn: {
-        fontFamily: 'Poppins-SemiBold',
-        fontSize: 12,
-        lineHeight: 14,
-        backgroundColor: '#33E087',
-        borderRadius: 14,
-        paddingVertical: 3,
-        paddingHorizontal: 6,
-    },
     rateSection: {
         flexDirection: 'row',
     },
@@ -746,15 +787,7 @@ const styles = StyleSheet.create({
         lineHeight: 15,
         color: '#000',
     },
-    // Edit Delete Print Modal Start
-    editIcon: {
-        width: 55,
-        height: 55,
-        backgroundColor: '#00A635',
-        borderRadius: 27.5,
-        justifyContent: 'center',
-        alignItems: 'center',
-    },
+    // Download / Delete modal
     printIcon: {
         width: 55,
         height: 55,
@@ -779,6 +812,4 @@ const styles = StyleSheet.create({
         textAlign: 'center',
         paddingTop: 10,
     },
-    // Edit Delete Print Modal End
-
-})
+});

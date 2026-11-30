@@ -17,6 +17,7 @@ import {
   Platform,
   PermissionsAndroid,
   Linking,
+  AppState, // NEW: used to pause polling in background
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { GlobalStyles } from '../../GlobalStyles';
@@ -37,6 +38,10 @@ const HIDE_CLOSE_BTN_STATUSES = ['REOPENED', 'INPROGRESS', 'CLOSED'];
 
 // Max files per comment
 const MAX_FILES = 5;
+
+// NEW: polling intervals for new comments
+const POLL_MODAL_MS = 3000; // comments modal open
+const POLL_IDLE_MS = 10000; // screen open, modal closed
 
 const buildFileUrl = path => {
   if (!path) return null;
@@ -198,6 +203,64 @@ function TicketDetails({ navigation, route }) {
     }
   }, [ticketId]);
 
+  /* ------------------------- LIVE COMMENTS (POLLING) ---------------------- */
+
+  const pollBusyRef = useRef(false);
+
+  // Silent refresh: no loader, no error UI, no overlapping requests
+  const refreshComments = useCallback(async () => {
+    if (!ticketId || pollBusyRef.current) return;
+    pollBusyRef.current = true;
+    try {
+      const res = await ClientService.getComments(ticketId);
+      if (!isOk(res)) return;
+      const list = extractList(res);
+
+      setComments(prev => {
+        const same =
+          prev.length === list.length &&
+          String(prev[prev.length - 1]?.id) ===
+            String(list[list.length - 1]?.id);
+        return same ? prev : list; // same reference => no re-render, no scroll jump
+      });
+    } catch (e) {
+      console.log('Poll comments error:', e);
+    } finally {
+      pollBusyRef.current = false;
+    }
+  }, [ticketId]);
+
+  // Poll only while this screen is focused and the app is in foreground
+  useFocusEffect(
+    useCallback(() => {
+      let timer = null;
+
+      const stop = () => {
+        if (timer) clearInterval(timer);
+        timer = null;
+      };
+
+      const start = () => {
+        stop();
+        refreshComments(); // immediate refresh when modal opens / app resumes
+        timer = setInterval(
+          refreshComments,
+          commentsModal ? POLL_MODAL_MS : POLL_IDLE_MS,
+        );
+      };
+
+      start();
+      const sub = AppState.addEventListener('change', s =>
+        s === 'active' ? start() : stop(),
+      );
+
+      return () => {
+        stop();
+        sub.remove();
+      };
+    }, [commentsModal, refreshComments]),
+  );
+
   /* ----------------------------- ATTACHMENTS ----------------------------- */
 
   const showSettingsAlert = message => {
@@ -208,9 +271,13 @@ function TicketDetails({ navigation, route }) {
   };
 
   const requestCameraPermission = async () => {
-    // iOS asks automatically (needs NSCameraUsageDescription in Info.plist)
     if (Platform.OS !== 'android') return true;
     try {
+      const granted = await PermissionsAndroid.check(
+        PermissionsAndroid.PERMISSIONS.CAMERA,
+      );
+      if (granted) return true;
+
       const result = await PermissionsAndroid.request(
         PermissionsAndroid.PERMISSIONS.CAMERA,
         {
@@ -235,7 +302,6 @@ function TicketDetails({ navigation, route }) {
       return false;
     }
   };
-
   const addFiles = list => {
     const normalized = (list || []).filter(f => f?.uri).map(toUploadFile);
     if (!normalized.length) return;
@@ -399,7 +465,8 @@ function TicketDetails({ navigation, route }) {
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Yes, Close',
-        onPress: () => runStatusAction('close', ClientService.closeTicket, 'CLOSED'),
+        onPress: () =>
+          runStatusAction('close', ClientService.closeTicket, 'CLOSED'),
       },
     ]);
 
@@ -411,7 +478,8 @@ function TicketDetails({ navigation, route }) {
         { text: 'Cancel', style: 'cancel' },
         {
           text: 'Yes, Reopen',
-          onPress: () => runStatusAction('reopen', ClientService.reopenTicket, 'REOPENED'),
+          onPress: () =>
+            runStatusAction('reopen', ClientService.reopenTicket, 'REOPENED'),
         },
       ],
     );
@@ -441,10 +509,22 @@ function TicketDetails({ navigation, route }) {
   };
 
   // Ticket level attachments (if API/list provides) else all comment attachments
-  const ticketAttachments = Array.isArray(ticket?.attachments)
-    ? ticket.attachments
-    : comments.flatMap(c => c.attachments || []);
 
+  // Ticket-level attachments + all comment attachments (deduped)
+  const ticketOwnFiles = Array.isArray(ticket?.attachments)
+    ? ticket.attachments
+    : [];
+  const commentFiles = comments.flatMap(c => c.attachments || []);
+
+  const seenFiles = new Set();
+  const ticketAttachments = [...ticketOwnFiles, ...commentFiles].filter(f => {
+    const key = String(f?.id ?? f?.filePath);
+    if (seenFiles.has(key)) return false;
+    seenFiles.add(key);
+    
+    return true;
+  });
+  
   const isHigh = String(ticket?.priority || '').toUpperCase() === 'HIGH';
   const status = ticket?.status || '-';
   const isResolved = String(status).toLowerCase() === 'resolved';
@@ -530,11 +610,19 @@ function TicketDetails({ navigation, route }) {
     );
   };
 
+  // Chat style: my comments on the right, everyone else's on the left.
+  // "Mine" = commented_by matches ticket.created_by (same assumption as history).
+  // If you have the logged-in user id, replace ticket?.created_by with it.
   const renderComment = (c, i) => {
     const name = c.commented_by_name || `User #${c.commented_by}`;
+    const isMine = String(c.commented_by) === String(ticket?.created_by);
+
     return (
-      <View style={styles.msgRow} key={String(c.id ?? i)}>
-        <View style={styles.msgRowInn}>
+      <View
+        style={[styles.msgRow, isMine ? styles.msgRowMine : styles.msgRowOther]}
+        key={String(c.id ?? i)}
+      >
+        <View style={[styles.msgRowInn, isMine && styles.msgRowInnMine]}>
           <View style={styles.msgRowImg}>
             <Image
               source={
@@ -545,16 +633,35 @@ function TicketDetails({ navigation, route }) {
               style={styles.msgRowIcon}
             />
           </View>
-          <View style={styles.msgRowText}>
-            <Text style={styles.msgRowTitle}>{name}</Text>
+          <View
+            style={[
+              styles.msgRowText,
+              { alignItems: isMine ? 'flex-end' : 'flex-start' },
+            ]}
+          >
+            <Text style={styles.msgRowTitle}>{isMine ? 'You' : name}</Text>
             <Text style={styles.msgRowMin}>{formatDate(c.created_at)}</Text>
           </View>
         </View>
 
-        {!!c.comment && <Text style={styles.msgText}>{c.comment}</Text>}
+        {!!c.comment && (
+          <Text
+            style={[
+              styles.msgText,
+              isMine ? styles.msgTextMine : styles.msgTextOther,
+            ]}
+          >
+            {c.comment}
+          </Text>
+        )}
 
         {Array.isArray(c.attachments) && c.attachments.length > 0 && (
-          <View style={styles.attachmentRow}>
+          <View
+            style={[
+              styles.attachmentRow,
+              isMine && { justifyContent: 'flex-end' },
+            ]}
+          >
             {c.attachments.map((f, idx) =>
               renderAttachmentThumb(f, idx, c.attachments),
             )}
@@ -755,17 +862,20 @@ function TicketDetails({ navigation, route }) {
               </View>
             )}
 
+            
             {/* Attachments */}
-            {ticketAttachments.length > 0 && (
-              <View style={styles.attachmentSection}>
-                <Text style={styles.sectionLabel}>Attachments</Text>
+            <View style={styles.attachmentSection}>
+              <Text style={styles.sectionLabel}>Attachments</Text>
+              {ticketAttachments.length === 0 ? (
+                <Text style={styles.emptyText}>No attachments</Text>
+              ) : (
                 <View style={styles.attachmentRow}>
                   {ticketAttachments.map((f, idx) =>
                     renderAttachmentThumb(f, idx, ticketAttachments),
                   )}
                 </View>
-              </View>
-            )}
+              )}
+            </View>
 
             {/* History Block */}
             <View style={styles.histSection}>
@@ -833,9 +943,6 @@ function TicketDetails({ navigation, route }) {
                   value={commentText}
                   style={GlobalStyles.textAreaNew}
                 />
-                <View style={styles.attachIcon}>
-                  <Icon name="attach" size={25} color="#00A635" />
-                </View>
               </View>
 
               {attachedFiles.length > 0 && (
@@ -1320,14 +1427,19 @@ const styles = StyleSheet.create({
     marginVertical: 20,
   },
 
-  // Comments modal
-  msgRow: { marginBottom: 15 },
+  // Comments modal (chat style)
+  msgRow: { marginBottom: 15, maxWidth: '85%' },
+  msgRowMine: { alignSelf: 'flex-end', alignItems: 'flex-end' },
+  msgRowOther: { alignSelf: 'flex-start', alignItems: 'flex-start' },
+
   msgRowInn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    marginBottom: 12,
+    marginBottom: 8,
   },
+  msgRowInnMine: { flexDirection: 'row-reverse' },
+
   msgRowImg: { width: 40, height: 40, borderRadius: 20, overflow: 'hidden' },
   msgRowIcon: { width: 40, height: 40, resizeMode: 'cover' },
   msgRowTitle: {
@@ -1348,9 +1460,21 @@ const styles = StyleSheet.create({
     fontSize: 14,
     lineHeight: 20,
     color: '#272727',
+    padding: 10,
+    overflow: 'hidden',
+  },
+  // received: left, grey-blue bubble
+  msgTextOther: {
     backgroundColor: '#EFF2FC',
-    borderRadius: 10,
-    padding: 8,
+    borderRadius: 12,
+    borderTopLeftRadius: 2,
+  },
+  // sent: right, green bubble
+  msgTextMine: {
+    backgroundColor: '#DFF5E6',
+    borderRadius: 12,
+    borderTopRightRadius: 2,
+    textAlign: 'left',
   },
   inputBar: {
     position: 'relative',
