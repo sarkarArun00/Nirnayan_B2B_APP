@@ -192,75 +192,72 @@ export default function Reports({ navigation }) {
       const fileName = `Report_${item.investigationId}_${Date.now()}.pdf`;
       console.log('PDF URL:', fileUrl);
 
-      
-if (Platform.OS === 'android') {
-  try {
-    // Android 9 and below permission
-    if (Platform.Version < 29) {
-      const granted = await PermissionsAndroid.request(
-        PermissionsAndroid.PERMISSIONS.WRITE_EXTERNAL_STORAGE,
-      );
+      if (Platform.OS === 'android') {
+        try {
+          // Android 9 and below permission
+          if (Platform.Version < 29) {
+            const granted = await PermissionsAndroid.request(
+              PermissionsAndroid.PERMISSIONS.WRITE_EXTERNAL_STORAGE,
+            );
 
-      if (granted !== PermissionsAndroid.RESULTS.GRANTED) {
-        throw new Error('Storage permission denied');
+            if (granted !== PermissionsAndroid.RESULTS.GRANTED) {
+              throw new Error('Storage permission denied');
+            }
+          }
+
+          // Download PDF into temporary cache
+          const response = await ReactNativeBlobUtil.config({
+            fileCache: true,
+            appendExt: 'pdf',
+          }).fetch('GET', fileUrl);
+
+          const statusCode = response.info().status;
+
+          if (statusCode !== 200) {
+            throw new Error(`Download failed: HTTP ${statusCode}`);
+          }
+
+          const tempPath = response.path();
+
+          // Save PDF into shared Android storage
+          const savedPath =
+            await ReactNativeBlobUtil.MediaCollection.copyToMediaStore(
+              {
+                name: fileName,
+                parentFolder: 'TestReports',
+                mimeType: 'application/pdf',
+              },
+              'Download',
+              tempPath,
+            );
+
+          console.log('PDF saved in shared storage:', savedPath);
+
+          // Remove temporary cache file
+          await ReactNativeBlobUtil.fs.unlink(tempPath);
+
+          Alert.alert(
+            'Download Successful',
+            `Report saved in Downloads/TestReports\n\n${fileName}`,
+          );
+        } catch (error) {
+          console.log('MediaStore Download Error:', error);
+          throw error;
+        }
+      } else {
+        // iOS
+        const downloadPath = `${ReactNativeBlobUtil.fs.dirs.DocumentDir}/${fileName}`;
+
+        const result = await ReactNativeBlobUtil.config({
+          path: downloadPath,
+        }).fetch('GET', fileUrl);
+
+        if (result.info().status !== 200) {
+          throw new Error(`PDF download failed: ${result.info().status}`);
+        }
+
+        ReactNativeBlobUtil.ios.previewDocument(downloadPath);
       }
-    }
-
-    // Download PDF into temporary cache
-    const response = await ReactNativeBlobUtil.config({
-      fileCache: true,
-      appendExt: 'pdf',
-    }).fetch('GET', fileUrl);
-
-    const statusCode = response.info().status;
-
-    if (statusCode !== 200) {
-      throw new Error(`Download failed: HTTP ${statusCode}`);
-    }
-
-    const tempPath = response.path();
-
-    // Save PDF into shared Android storage
-    const savedPath =
-      await ReactNativeBlobUtil.MediaCollection.copyToMediaStore(
-        {
-          name: fileName,
-          parentFolder: 'TestReports',
-          mimeType: 'application/pdf',
-        },
-        'Download',
-        tempPath,
-      );
-
-    console.log('PDF saved in shared storage:', savedPath);
-
-    // Remove temporary cache file
-    await ReactNativeBlobUtil.fs.unlink(tempPath);
-
-    Alert.alert(
-      'Download Successful',
-      `Report saved in Downloads/TestReports\n\n${fileName}`,
-    );
-  } catch (error) {
-    console.log('MediaStore Download Error:', error);
-    throw error;
-  }
-} else {
-  // iOS
-  const downloadPath =
-    `${ReactNativeBlobUtil.fs.dirs.DocumentDir}/${fileName}`;
-
-  const result = await ReactNativeBlobUtil.config({
-    path: downloadPath,
-  }).fetch('GET', fileUrl);
-
-  if (result.info().status !== 200) {
-    throw new Error(`PDF download failed: ${result.info().status}`);
-  }
-
-  ReactNativeBlobUtil.ios.previewDocument(downloadPath);
-}
-
     } catch (error) {
       console.log('DOWNLOAD REPORT ERROR:', error);
       Alert.alert(

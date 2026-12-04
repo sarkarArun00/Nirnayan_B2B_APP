@@ -298,11 +298,14 @@ function Registration({ navigation }) {
 
   // Search / registrations list
   const [searchText, setSearchText] = useState('');
-  // CHANGED: the form is hidden at first. The patient list shows first and the
-  // form opens only after the user taps "Are you a new patient?"
+  // The form is hidden at first. The patient list shows first and the
+  // form opens only after the user taps "Add New Patient"
   const [showRegistrationForm, setShowRegistrationForm] = useState(false);
   // true after the user taps a patient in the list (form is pre-filled from that patient)
   const [isExistingPatient, setIsExistingPatient] = useState(false);
+  // NEW: id of the tapped registration, and a snapshot of the tapped card (shown on Payment tab)
+  const [selectedRegId, setSelectedRegId] = useState(null);
+  const [selectedPatientCard, setSelectedPatientCard] = useState(null);
   const [registrations, setRegistrations] = useState([]);
   const [loadingRegs, setLoadingRegs] = useState(false);
   const [regError, setRegError] = useState('');
@@ -460,10 +463,21 @@ function Registration({ navigation }) {
 
   const tabWidth = screenWidth * 0.7;
 
-  const handleTabPress = index => {
+  // Picked patient: Patient Details (0) and More Information (1) are hidden.
+  // Every tab keeps its real index, so the `case` blocks do not change.
+  const getVisibleTabs = hide =>
+    tabs.map((t, i) => ({ ...t, index: i })).filter(t => !hide || t.index >= 2);
+
+  const visibleTabs = getVisibleTabs(isExistingPatient);
+
+  // `hide` is passed explicitly when state was just changed in the same function
+  const handleTabPress = (index, hide = isExistingPatient) => {
     setActiveTab(index);
-    const xOffset = index * tabWidth;
-    scrollRef.current?.scrollTo({ x: xOffset, animated: true });
+    const pos = Math.max(
+      getVisibleTabs(hide).findIndex(t => t.index === index),
+      0,
+    );
+    scrollRef.current?.scrollTo({ x: pos * tabWidth, animated: true });
   };
 
   const handleNextTab = () => {
@@ -736,13 +750,18 @@ function Registration({ navigation }) {
     loadInvestigations('', session);
   }, [session]);
 
+  // Progress bar follows the VISIBLE tabs (3 steps for a picked patient, 5 otherwise)
   useEffect(() => {
+    const pos = Math.max(
+      visibleTabs.findIndex(t => t.index === activeTab),
+      0,
+    );
     Animated.timing(progressAnim, {
-      toValue: (activeTab + 1) / tabs.length,
+      toValue: (pos + 1) / visibleTabs.length,
       duration: 400,
       useNativeDriver: false,
     }).start();
-  }, [activeTab]);
+  }, [activeTab, isExistingPatient]);
 
   const progressWidth = progressAnim.interpolate({
     inputRange: [0, 1],
@@ -824,6 +843,98 @@ function Registration({ navigation }) {
     ),
   );
 
+  // ---------- Patient card (used in the patient list AND on the Payment tab) ----------
+  // If onPress is not passed, it renders as a plain (non-tappable) card.
+  const renderPatientCard = (patient, onPress, key) => {
+    const Wrapper = onPress ? TouchableOpacity : View;
+    return (
+      <Wrapper
+        style={styles.patientCard}
+        key={key}
+        {...(onPress ? { activeOpacity: 0.7, onPress } : {})}
+      >
+        {/* Top Row */}
+        <View style={styles.patientTopRow}>
+          {!!patient.id && (
+            <View style={styles.patientIdBox}>
+              <Text style={styles.patientIdText}>{patient.id}</Text>
+            </View>
+          )}
+          <View style={styles.patientReferBox}>
+            <Image
+              source={require('../../../assets/handshake.png')}
+              style={{ width: 24, height: 14, resizeMode: 'contain' }}
+            />
+            <Text style={styles.patientReferText}> {patient.referName}</Text>
+          </View>
+        </View>
+
+        {/* Middle Row */}
+        <View style={styles.patientMiddleRow}>
+          <View style={styles.patientLeftColumn}>
+            <View style={styles.patientRow}>
+              <Image
+                source={require('../../../assets/bbdoct.png')}
+                style={{ width: 18, height: 20, resizeMode: 'contain' }}
+              />
+              <Text style={styles.patientName}>{patient.name}</Text>
+              <Icon
+                name={
+                  patient.gender === 'male' ? 'male-outline' : 'female-outline'
+                }
+                size={16}
+                color="#3C82F6"
+                style={{ marginLeft: 4 }}
+              />
+            </View>
+            <Text style={styles.patientAge}>{patient.age}</Text>
+          </View>
+
+          <View style={styles.patientRightColumn}>
+            <View style={styles.patientRow}>
+              <Image
+                source={require('../../../assets/bbdoct2.png')}
+                style={{ width: 22, height: 22, resizeMode: 'contain' }}
+              />
+              <View style={styles.refTextPnl}>
+                <Text style={styles.patientReferBy}>Refer by</Text>
+                <Text style={styles.patientDoctorLabel}>{patient.doctor}</Text>
+              </View>
+            </View>
+          </View>
+        </View>
+
+        {/* Bottom Row */}
+        {!!patient.time && (
+          <View style={styles.patientBottomRow}>
+            <Icon name="time-outline" size={15} color="#777" />
+            <Text style={styles.patientTimeText}> {patient.time}</Text>
+          </View>
+        )}
+      </Wrapper>
+    );
+  };
+
+  // Patient shown on the Payment tab for a NEW patient, built from the current form values
+  const currentPatient = (() => {
+    const partner = partners.find(p => String(p.id) === String(selectRefer));
+    const doc = referDoctors.find(
+      d => String(d.id) === String(selectReferDoctor),
+    );
+    return {
+      id: selectedRegId,
+      referName: partner?.partner_name || '-',
+      name: patientName.trim() || '-',
+      age: dob ? ageYMD(dob) : '-',
+      doctor:
+        String(selectReferDoctor) === String(SELF_DOCTOR_ID)
+          ? 'Self'
+          : doc?.doctorName || '-',
+      time: isExistingPatient ? '' : 'New patient',
+      gender: selectGender === 'Female' ? 'female' : 'male',
+    };
+  })();
+
   // ---------- investigation list handlers ----------
   const handleDelete = id => {
     setProducts(prev => prev.filter(p => p.id !== id));
@@ -850,7 +961,7 @@ function Registration({ navigation }) {
     }
   };
 
-  // ---------- Tap a patient in the list: fill every tab, then open the Payment tab ----------
+  // ---------- Tap a patient in the list: fill every tab, then open Client & Doctor Details ----------
   const handleSelectPatient = async patient => {
     const r = patient?.raw || {};
     const p = r.patient || {};
@@ -912,12 +1023,19 @@ function Registration({ navigation }) {
     };
     setAttempted({});
     setIsExistingPatient(true);
-    setShowRegistrationForm(true); // Patient Details tab shows the filled form, not the list
+    setSelectedRegId(patient?.id ?? null);
+    setSelectedPatientCard(patient); // same card the user tapped, shown on the Payment tab
+    setShowRegistrationForm(true);
     setSearchText('');
 
-    // Open the first (Patient Details) tab with the filled form, then load the rate list with the ticks
-    handleTabPress(0);
-    loadInvestigations(partnerId != null ? String(partnerId) : '', session, false, ids);
+    // Skip Patient Details + More Information: go straight to Client & Doctor Details
+    handleTabPress(2, true);
+    loadInvestigations(
+      partnerId != null ? String(partnerId) : '',
+      session,
+      false,
+      ids,
+    );
   };
 
   // ---------- Reset every tab after a registration ----------
@@ -960,16 +1078,18 @@ function Registration({ navigation }) {
     setChequeNo('');
     // Search box, validation messages, retry ids
     setSearchText('');
-    setShowRegistrationForm(false); // CHANGED: show the patient list again (was true)
+    setShowRegistrationForm(false); // show the patient list again
     setIsExistingPatient(false);
+    setSelectedRegId(null);
+    setSelectedPatientCard(null);
     setAttempted({});
     progressRef.current = {
       patientId: null,
       registrationDone: false,
       orderNo: null,
     };
-    // Back to the first tab
-    handleTabPress(0);
+    // Back to the first tab. `false` because isExistingPatient is still true in this closure.
+    handleTabPress(0, false);
   };
 
   // ---------- Register: patient -> registration -> LIS work order ----------
@@ -1000,10 +1120,13 @@ function Registration({ navigation }) {
     const cleanName = stripTitle(patientName);
 
     // Required (*) fields on the Patient Details and Client & Doctor tabs:
-    // show the red messages, then jump to the first tab that has a problem
-    const firstBadTab = [0, 2].find(tabHasErrors);
+    // show the red messages, then jump to the first tab that has a problem.
+    // A picked patient already has its details saved, so tab 0 is skipped (it is hidden).
+    const firstBadTab = (isExistingPatient ? [2] : [0, 2]).find(tabHasErrors);
     if (firstBadTab !== undefined) {
-      setAttempted(prev => ({ ...prev, 0: true, 2: true }));
+      setAttempted(prev =>
+        isExistingPatient ? { ...prev, 2: true } : { ...prev, 0: true, 2: true },
+      );
       showAlert('warning', 'Please fill all required (*) fields.', () => {
         // tab 0 fields are only visible while the form is open
         if (firstBadTab === 0) setShowRegistrationForm(true);
@@ -1272,7 +1395,7 @@ function Registration({ navigation }) {
               </View>
             </View>
 
-            {/* "Are you a new patient?" button: only while the form is hidden */}
+            {/* "Add New Patient" button: only while the form is hidden */}
             {!showRegistrationForm && (
               <TouchableOpacity
                 style={[GlobalStyles.applyBtnFullWidth, { marginTop: 14 }]}
@@ -1428,101 +1551,13 @@ function Registration({ navigation }) {
                     <ActivityIndicator size="small" color="#00A651" />
                   </View>
                 ) : filteredPatients.length > 0 ? (
-                  filteredPatients.map((patient, index) => (
-                    <TouchableOpacity
-                      style={styles.patientCard}
-                      key={`${String(patient.id)}-${index}`}
-                      activeOpacity={0.7}
-                      onPress={() => handleSelectPatient(patient)}
-                    >
-                      {/* Top Row */}
-                      <View style={styles.patientTopRow}>
-                        <View style={styles.patientIdBox}>
-                          <Text style={styles.patientIdText}>{patient.id}</Text>
-                        </View>
-
-                        <View style={styles.patientReferBox}>
-                          <Image
-                            source={require('../../../assets/handshake.png')}
-                            style={{
-                              width: 24,
-                              height: 14,
-                              resizeMode: 'contain',
-                            }}
-                          />
-                          <Text style={styles.patientReferText}>
-                            {' '}
-                            {patient.referName}
-                          </Text>
-                        </View>
-                      </View>
-
-                      {/* Middle Row */}
-                      <View style={styles.patientMiddleRow}>
-                        <View style={styles.patientLeftColumn}>
-                          <View style={styles.patientRow}>
-                            <Image
-                              source={require('../../../assets/bbdoct.png')}
-                              style={{
-                                width: 18,
-                                height: 20,
-                                resizeMode: 'contain',
-                              }}
-                            />
-
-                            <Text style={styles.patientName}>
-                              {patient.name}
-                            </Text>
-
-                            <Icon
-                              name={
-                                patient.gender === 'male'
-                                  ? 'male-outline'
-                                  : 'female-outline'
-                              }
-                              size={16}
-                              color="#3C82F6"
-                              style={{ marginLeft: 4 }}
-                            />
-                          </View>
-
-                          <Text style={styles.patientAge}>{patient.age}</Text>
-                        </View>
-
-                        <View style={styles.patientRightColumn}>
-                          <View style={styles.patientRow}>
-                            <Image
-                              source={require('../../../assets/bbdoct2.png')}
-                              style={{
-                                width: 22,
-                                height: 22,
-                                resizeMode: 'contain',
-                              }}
-                            />
-
-                            <View style={styles.refTextPnl}>
-                              <Text style={styles.patientReferBy}>
-                                Refer by
-                              </Text>
-
-                              <Text style={styles.patientDoctorLabel}>
-                                {patient.doctor}
-                              </Text>
-                            </View>
-                          </View>
-                        </View>
-                      </View>
-
-                      {/* Bottom Row */}
-                      <View style={styles.patientBottomRow}>
-                        <Icon name="time-outline" size={15} color="#777" />
-                        <Text style={styles.patientTimeText}>
-                          {' '}
-                          {patient.time}
-                        </Text>
-                      </View>
-                    </TouchableOpacity>
-                  ))
+                  filteredPatients.map((patient, index) =>
+                    renderPatientCard(
+                      patient,
+                      () => handleSelectPatient(patient),
+                      `${String(patient.id)}-${index}`,
+                    ),
+                  )
                 ) : (
                   <View style={{ alignItems: 'center', padding: 20 }}>
                     <Text
@@ -1693,6 +1728,25 @@ function Registration({ navigation }) {
       case 2:
         return (
           <View style={styles.contentBox}>
+            {/* Tab 0 (the patient list) is hidden for a picked patient, so offer a way back */}
+            {isExistingPatient && (
+              <TouchableOpacity
+                onPress={resetForm}
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 4,
+                  marginBottom: 14,
+                }}
+              >
+                <Icon name="arrow-back" size={16} color="#00A651" />
+                <Text
+                  style={{ color: '#00A651', fontFamily: 'Poppins-Medium' }}
+                >
+                  Back to patient list
+                </Text>
+              </TouchableOpacity>
+            )}
             <View style={GlobalStyles.inpBox}>
               <Text style={GlobalStyles.label}>Sub Client</Text>
               <View style={GlobalStyles.pickerInput}>
@@ -1904,6 +1958,24 @@ function Registration({ navigation }) {
       case 4:
         return (
           <View style={styles.contentBox}>
+            {/* Patient summary: same card as the one tapped in the list (or the new patient's form values) */}
+            <View style={{ marginBottom: 14 }}>
+              <Text
+                style={{
+                  fontFamily: 'Poppins-SemiBold',
+                  fontSize: 14,
+                  color: '#000',
+                }}
+              >
+                Patient
+              </Text>
+              {renderPatientCard(
+                selectedPatientCard || currentPatient,
+                null, // not tappable here
+                'payment-patient',
+              )}
+            </View>
+
             <View style={styles.pmntTop}>
               <View style={styles.pmntTopFlex}>
                 <Image
@@ -2447,7 +2519,8 @@ function Registration({ navigation }) {
             snapToInterval={tabWidth}
             decelerationRate="fast"
           >
-            {tabs.map((tab, index) => {
+            {visibleTabs.map(tab => {
+              const index = tab.index; // real index, so the cases still match
               const isActive = index === activeTab;
               return (
                 <TouchableOpacity

@@ -293,7 +293,7 @@ function ViewAllRates() {
                                 </View>
 
                                 <Text style={styles.pbTitle}>
-                                    {activeTab === 'partner' ? item.partner_name : item.template_name}
+                                    {activeTab === 'partner' ? item.partner_name : item.templateName}
                                 </Text>
 
                                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
