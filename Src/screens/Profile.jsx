@@ -22,12 +22,12 @@ const ProfileScreen = () => {
   const [userName, setUserName] = useState('');
   const [userEmail, setUserEmail] = useState('');
   const [userLastLogin, setUserLastLogin] = useState('');
-  const [clientId, setClientId] = useState("");
+  const [clientId, setClientId] = useState('');
   const [propic, setPropic] = useState('');
-  const [displayName, setDisplayName] = useState("");
+  const [displayName, setDisplayName] = useState('');
 
   useEffect(() => {
-    AsyncStorage.getItem("user_id").then(id => setClientId(id));
+    AsyncStorage.getItem('user_id').then(id => setClientId(id));
   }, []);
 
   useEffect(() => {
@@ -40,7 +40,7 @@ const ProfileScreen = () => {
       setUserEmail(email);
       setUserLastLogin(lastLogin);
 
-      console.log('useerrrrrr', userName)
+      console.log('useerrrrrr', userName);
     };
 
     fetchData();
@@ -51,37 +51,30 @@ const ProfileScreen = () => {
       if (clientId) {
         fetchClientDetails();
       }
-    }, [clientId])
+    }, [clientId]),
   );
-
 
   const fetchClientDetails = async () => {
     const payload = {
-      schemaName: "nir1691144565",
-      clientId: clientId
+      schemaName: 'nir1691144565',
+      clientId: clientId,
     };
 
     try {
       const response = await ClientService.getClientById(payload);
-      console.log("Auto API Success:", response);
+      console.log('Auto API Success:', response);
       if (response.success == true) {
-        setDisplayName(response.data.profileName || "");
+        setDisplayName(response.data.profileName || '');
         setPropic(
           response.data.profilePic
             ? `${BASE_API_URL}${response.data.profilePic}`
-            : ""
+            : '',
         );
-
       }
     } catch (error) {
-      console.log("Auto API Error:", error);
+      console.log('Auto API Error:', error);
     }
   };
-
-
-
-
-
 
   return (
     <ImageBackground
@@ -93,7 +86,10 @@ const ProfileScreen = () => {
     >
       <SafeAreaView style={{ flex: 1 }}>
         {/* Back Button */}
-        <TouchableOpacity style={styles.locateBack} onPress={() => navigation.goBack()}>
+        <TouchableOpacity
+          style={styles.locateBack}
+          onPress={() => navigation.goBack()}
+        >
           <Icon name="arrow-left" size={24} color="#000" />
         </TouchableOpacity>
 
@@ -103,9 +99,7 @@ const ProfileScreen = () => {
             <Image
               style={styles.sdProLogo}
               source={
-                propic
-                  ? { uri: propic }
-                  : require('../../assets/profile.png')
+                propic ? { uri: propic } : require('../../assets/profile.png')
               }
             />
           </View>
@@ -129,75 +123,170 @@ const ProfileScreen = () => {
         {/* Scrollable Menu */}
         <View style={{ flex: 1, paddingHorizontal: 20 }}>
           <ScrollView showsVerticalScrollIndicator={false} style={{ flex: 1 }}>
-            <TouchableOpacity style={styles.menuItem} onPress={() => navigation.navigate('ServiceEstimate')}>
-              <Image style={styles.menuImg} source={require('../../assets/menu1.png')} />
+            <TouchableOpacity
+              style={styles.menuItem}
+              onPress={() => navigation.navigate('ServiceEstimate')}
+            >
+              <Image
+                style={styles.menuImg}
+                source={require('../../assets/menu1.png')}
+              />
               <Text style={styles.menuText}>Service Estimate</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={styles.menuItem}onPress={() => navigation.navigate('Registration')}>
-              <Image style={styles.menuImg} source={require('../../assets/menu2.png')} />
+            <TouchableOpacity
+              style={styles.menuItem}
+              onPress={() => navigation.navigate('Registration')}
+            >
+              <Image
+                style={styles.menuImg}
+                source={require('../../assets/menu2.png')}
+              />
               <Text style={styles.menuText}>Register Investigation</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={styles.menuItem} onPress={() => navigation.navigate('PatientReceipts')}>
-              <Image style={styles.menuImg} source={require('../../assets/menu3.png')} />
+            <TouchableOpacity
+              style={styles.menuItem}
+              onPress={() => navigation.navigate('PatientReceipts')}
+            >
+              <Image
+                style={styles.menuImg}
+                source={require('../../assets/menu3.png')}
+              />
               <Text style={styles.menuText}>Patient receipts</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={styles.menuItem}onPress={() => navigation.navigate('Reports')}>
-              <Image style={styles.menuImg} source={require('../../assets/menu4.png')} />
+            <TouchableOpacity
+              style={styles.menuItem}
+              onPress={() => navigation.navigate('Reports')}
+            >
+              <Image
+                style={styles.menuImg}
+                source={require('../../assets/menu4.png')}
+              />
               <Text style={styles.menuText}>Report Download</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={styles.menuItem} onPress={() => navigation.navigate('Partner')}>
-              <Image style={styles.menuImg} source={require('../../assets/menu12.png')} />
+            <TouchableOpacity
+              style={styles.menuItem}
+              onPress={() => navigation.navigate('Partner')}
+            >
+              <Image
+                style={styles.menuImg}
+                source={require('../../assets/menu12.png')}
+              />
               <Text style={styles.menuText}>Partner</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={styles.menuItem} onPress={() => navigation.navigate('RequestSample')}>
-              <Image style={styles.menuImg} source={require('../../assets/menu5.png')} />
+            <TouchableOpacity
+              style={styles.menuItem}
+              onPress={() => navigation.navigate('RequestSample')}
+            >
+              <Image
+                style={styles.menuImg}
+                source={require('../../assets/menu5.png')}
+              />
               <Text style={styles.menuText}>Request Sample Pick-up</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={styles.menuItem} onPress={() => navigation.navigate('TrackingSample')}>
-              <Image style={styles.menuImg} source={require('../../assets/menu6.png')} />
+            <TouchableOpacity
+              style={styles.menuItem}
+              onPress={() => navigation.navigate('Accounts')}
+            >
+              <Image
+                style={styles.menuImg}
+                source={require('../../assets/menu6.png')}
+              />
               <Text style={styles.menuText}>Sample Tracking</Text>
             </TouchableOpacity>
             <TouchableOpacity style={styles.menuItem}>
-              <Image style={styles.menuImg} source={require('../../assets/menu7.png')} />
+              <Image
+                style={styles.menuImg}
+                source={require('../../assets/menu7.png')}
+              />
               <Text style={styles.menuText}>Inventory</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={styles.menuItem}>
-              <Image style={styles.menuImg} source={require('../../assets/menu8.png')} />
+            <TouchableOpacity
+              style={styles.menuItem}
+              activeOpacity={0.7}
+              onPress={() => navigation.navigate('Accounts')}
+            >
+              <Image
+                style={styles.menuImg}
+                source={require('../../assets/menu8.png')}
+              />
               <Text style={styles.menuText}>Business Overview</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={styles.menuItem} onPress={()=> navigation.navigate('CreateDocuments')}>
+            {/* <TouchableOpacity style={styles.menuItem} onPress={()=> navigation.navigate('CreateDocuments')}>
               <Image style={styles.menuImg} source={require('../../assets/menu9.png')} />
               <Text style={styles.menuText}>Documents</Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={styles.menuItem} onPress={()=> navigation.navigate('TicketDashboard')}>
-              <Image style={styles.menuImg} source={require('../../assets/menu10.png')} />
+            </TouchableOpacity> */}
+            <TouchableOpacity
+              style={styles.menuItem}
+              onPress={() => navigation.navigate('TicketDashboard')}
+            >
+              <Image
+                style={styles.menuImg}
+                source={require('../../assets/menu10.png')}
+              />
               <Text style={styles.menuText}>Tickets</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={styles.menuItem} onPress={() => navigation.navigate('clientLedgerView')}>
-              <Image style={styles.menuImg} source={require('../../assets/menu13.png')} />
+            <TouchableOpacity
+              style={styles.menuItem}
+              onPress={() => navigation.navigate('clientLedgerView')}
+            >
+              <Image
+                style={styles.menuImg}
+                source={require('../../assets/menu13.png')}
+              />
               <Text style={styles.menuText}>Client Ledger View</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={styles.menuItem} onPress={() => navigation.navigate('InvoiceManagement')}>
-              <Image style={styles.menuImg} source={require('../../assets/menu14.png')} />
+            <TouchableOpacity
+              style={styles.menuItem}
+              onPress={() => navigation.navigate('InvoiceManagement')}
+            >
+              <Image
+                style={styles.menuImg}
+                source={require('../../assets/menu14.png')}
+              />
               <Text style={styles.menuText}>Invoice Management</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={styles.menuItem} onPress={() => navigation.navigate('MakePayment')}>
-              <Image style={styles.menuImg} source={require('../../assets/menu15.png')} />
+            <TouchableOpacity
+              style={styles.menuItem}
+              onPress={() => navigation.navigate('MakePayment')}
+            >
+              <Image
+                style={styles.menuImg}
+                source={require('../../assets/menu15.png')}
+              />
               <Text style={styles.menuText}>Make Payment</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={styles.menuItem} onPress={() => navigation.navigate('BusinessReports')}>
-              <Image style={styles.menuImg} source={require('../../assets/menu16.png')} />
+            <TouchableOpacity
+              style={styles.menuItem}
+              onPress={() => navigation.navigate('BusinessReports')}
+            >
+              <Image
+                style={styles.menuImg}
+                source={require('../../assets/menu16.png')}
+              />
               <Text style={styles.menuText}>Business Reports</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={styles.menuItem} onPress={() => navigation.navigate('PaymentHistory')}>
-              <Image style={styles.menuImg} source={require('../../assets/menu16.png')} />
+            <TouchableOpacity
+              style={styles.menuItem}
+              onPress={() => navigation.navigate('PaymentHistory')}
+            >
+              <Image
+                style={styles.menuImg}
+                source={require('../../assets/menu16.png')}
+              />
               <Text style={styles.menuText}>Payment History</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={styles.menuItem} onPress={() => navigation.navigate('ProfilePage')}>
-              <Image style={styles.menuImg} source={require('../../assets/menu11.png')} />
+            <TouchableOpacity
+              style={styles.menuItem}
+              onPress={() => navigation.navigate('ProfilePage')}
+            >
+              <Image
+                style={styles.menuImg}
+                source={require('../../assets/menu11.png')}
+              />
               <Text style={styles.menuText}>Settings</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={styles.menuItem}
+            <TouchableOpacity
+              style={styles.menuItem}
               onPress={async () => {
                 await AsyncStorage.removeItem('token');
                 await AsyncStorage.removeItem('user_id');
@@ -207,7 +296,10 @@ const ProfileScreen = () => {
                 navigation.replace('Login');
               }}
             >
-              <Image style={styles.menuImg} source={require('../../assets/logout.png')} />
+              <Image
+                style={styles.menuImg}
+                source={require('../../assets/logout.png')}
+              />
               <Text style={styles.menuText}>Log Out</Text>
             </TouchableOpacity>
           </ScrollView>

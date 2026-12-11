@@ -52,7 +52,18 @@ const ClientService = {
       throw error;
     }
   },
-
+getDashboardData: async ({ clientId, fromDate, toDate }) => {
+  try {
+    const response = await apiClient.get(
+      'client/service-registration/get-dashboard-data',
+      { params: { clientId, fromDate, toDate } },
+    );
+    return response.data?.data ?? response.data;
+  } catch (error) {
+    console.log('getDashboardData error:', error.response?.data || error.message);
+    throw error;
+  }
+},
   createRegistration: async payload => {
     try {
       const response = await apiClient.post(
@@ -392,32 +403,61 @@ const ClientService = {
 
   // ---------- Reports ---------- //
 
-  getReportData: async params => {
-    try {
-      console.log('Report API Params:', params);
+  // getReportData: async params => {
+  //   try {
+  //     console.log('Report API Params:', params);
 
-      const response = await apiClient.post(
-        'client/service-registration/report-data',
-        {
-          params,
-        },
-      );
+  //     const response = await apiClient.post(
+  //       'client/service-registration/report-data',
+  //       {
+  //         params,
+  //       },
+  //     );
 
-      console.log(
-        'Report API Response:',
-        JSON.stringify(response.data, null, 2),
-      );
+  //     console.log(
+  //       'Report API Response:',
+  //       JSON.stringify(response.data, null, 2),
+  //     );
 
-      return response.data?.data ?? response.data;
-    } catch (error) {
-      console.log(
-        'getReportData error:',
-        error.response?.data || error.message,
-      );
+  //     return response.data?.data ?? response.data;
+  //   } catch (error) {
+  //     console.log(
+  //       'getReportData error:',
+  //       error.response?.data || error.message,
+  //     );
 
-      throw error;
-    }
-  },
+  //     throw error;
+  //   }
+  // },
+
+
+  getReportData: async ({ clientId, fromDate, toDate, limit = 10, page = 1 }) => {
+  try {
+    // IMPORTANT: send a FLAT body. Do NOT wrap it in { params }.
+    const payload = {
+      clientId: String(clientId),
+      fromDate,
+      toDate,
+      limit,
+      page,
+    };
+
+    console.log('Report API Payload:', payload);
+
+    const response = await apiClient.post(
+      'client/service-registration/report-data',
+      payload,
+    );
+
+    console.log('Report API Response:', JSON.stringify(response.data, null, 2));
+
+    // Return the full body so the screen can read data + total_count
+    return response.data;
+  } catch (error) {
+    console.log('getReportData error:', error.response?.data || error.message);
+    throw error;
+  }
+},
 
   // ---------- Referring Doctors ---------- //
 
@@ -667,6 +707,117 @@ const ClientService = {
     }
   },
 
+  getPartnerLedger: async payload => {
+    try {
+      const response = await apiClient.post(
+        'client/service-registration/partner-ledger',
+        payload,
+      );
+
+      return response.data;
+    } catch (error) {
+      console.log(
+        'Partner Ledger API Error:',
+        error.response?.data || error.message,
+      );
+      throw error;
+    }
+  },
+  // receivePartnerPayment: async payload => {
+  //   const res = await api.post(
+  //     '/client/service-registration/partner/receive-payment',
+  //     payload,
+  //   );
+  //   return res.data;
+  // },
+
+  updatePatientPayment: async (registrationId, payload) => {
+    try {
+      const response = await apiClient.post(
+        `/client/service-registration/payment/update/${registrationId}`,
+        payload,
+      );
+      console.log(
+        'Patient Payment Response:',
+        JSON.stringify(response.data, null, 2),
+      );
+      return response.data;
+    } catch (error) {
+      console.log(
+        'Update Patient Payment Error:',
+        error.response?.data || error.message,
+      );
+      throw error;
+    }
+  },
+
+
+    getTopPerformingPartners: async ({ from, to, limit = '1000' }) => {
+    try {
+      const response = await apiClient.post(
+        '/client/service-registration/top-performing-partners',
+        { from, to, limit },
+      );
+      console.log(
+        'Top Performing Partners Response:',
+        JSON.stringify(response.data, null, 2),
+      );
+
+      console.log(
+  `Top Performing Partners (${from} to ${to}):`,
+  JSON.stringify(response.data, null, 2),
+);
+      return response.data;
+    } catch (error) {
+      console.log(
+        'Top Performing Partners Error:',
+        error.response?.data || error.message,
+      );
+      throw error;
+    }
+  },
+
+  getBusinessTrends: async (days = 7) => {
+    try {
+      const response = await apiClient.get(
+        `/client/service-registration/business-trends?days=${days}`,
+      );
+      console.log(
+        'Business Trends Response:',
+        JSON.stringify(response.data, null, 2),
+      );
+      return response.data;
+    } catch (error) {
+      console.log(
+        'Business Trends Error:',
+        error.response?.data || error.message,
+      );
+      throw error;
+    }
+  },
+  receivePartnerPayment: async payload => {
+    try {
+      console.log('Partner Payment Request:', JSON.stringify(payload, null, 2));
+
+      const res = await apiClient.post(
+        '/client/service-registration/partner/receive-payment',
+        payload,
+      );
+
+      console.log(
+        'Partner Payment Response:',
+        JSON.stringify(res.data, null, 2),
+      );
+
+      return res.data;
+    } catch (error) {
+      console.log('Partner Payment API Error:', error.response?.data);
+      console.log('HTTP Status:', error.response?.status);
+      console.log('Error Message:', error.message);
+
+      throw error;
+    }
+  },
   getRegistrationPdf: async id => {
     try {
       const response = await apiClient.get(
@@ -855,6 +1006,48 @@ const ClientService = {
       return response.data;
     } catch (error) {
       console.log('error response:', error.response?.data);
+      throw error;
+    }
+  },
+
+  getPartnerDue: async partnerId => {
+    try {
+      const response = await apiClient.get(
+        `client/service-registration/partner/${partnerId}/due`,
+      );
+      return response.data?.data ?? response.data;
+    } catch (error) {
+      console.log('getPartnerDue error:', error.response?.data || error);
+      throw error;
+    }
+  },
+
+  getPartnerDebitLedger: async partnerId => {
+    try {
+      const response = await apiClient.get(
+        `client/service-registration/partner/${partnerId}/debit-ledger-only`,
+      );
+      return response.data?.data ?? response.data;
+    } catch (error) {
+      console.log(
+        'getPartnerDebitLedger error:',
+        error.response?.data || error,
+      );
+      throw error;
+    }
+  },
+
+  getPartnerRecentCredits: async partnerId => {
+    try {
+      const response = await apiClient.get(
+        `client/service-registration/partner/${partnerId}/recent-credits`,
+      );
+      return response.data?.data ?? response.data;
+    } catch (error) {
+      console.log(
+        'getPartnerRecentCredits error:',
+        error.response?.data || error,
+      );
       throw error;
     }
   },

@@ -342,6 +342,7 @@ export const GlobalStyles = StyleSheet.create({
     verticalAlign: 'bottom',
   },
   filterButton: {
+    elevation: 3,
     backgroundColor: '#00A651',
     width: 45,
     height: 45,

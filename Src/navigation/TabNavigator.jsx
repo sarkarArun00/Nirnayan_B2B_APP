@@ -1,4 +1,4 @@
-import React, {useState, useEffect} from 'react';
+import React, { useState, useEffect } from 'react';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -49,12 +49,12 @@ import MakePayment from '../screens/Accounts/MakePayment';
 import BusinessReports from '../screens/Accounts/BusinessReports';
 import BusinessReportsDetails from '../screens/Accounts/BusinessReportsDetails';
 import PaymentHistory from '../screens/Accounts/PaymentHistory';
-
+import RazorpayPayment from '../screens/RazorpayPayment/RazorpayPayment';
 
 const Tab = createBottomTabNavigator();
 const Stack = createNativeStackNavigator();
 
-const CustomTabBar = (props) => {
+const CustomTabBar = props => {
   const { state, descriptors, navigation } = props;
   const insets = useSafeAreaInsets();
 
@@ -129,19 +129,38 @@ const CustomTabBar = (props) => {
 
 const TabNavigator = () => (
   <Tab.Navigator
-    tabBar={(props) => <CustomTabBar {...props} />}
+    tabBar={props => <CustomTabBar {...props} />}
     screenOptions={{ headerShown: false }}
   >
-    <Tab.Screen name="Home" component={HomeScreen} options={{ tabBarLabel: 'Home' }} />
-    <Tab.Screen name="Registration" component={Registration} options={{ tabBarLabel: 'Registration' }} />
-    <Tab.Screen name="Inventory" component={Inventory} options={{ tabBarLabel: 'Inventory' }} />
-    <Tab.Screen name="Reports" component={Reports} options={{ tabBarLabel: 'Reports' }} />
-    <Tab.Screen name="Accounts" component={Accounts} options={{ tabBarLabel: 'Accounts' }} />
+    <Tab.Screen
+      name="Home"
+      component={HomeScreen}
+      options={{ tabBarLabel: 'Home' }}
+    />
+    <Tab.Screen
+      name="Registration"
+      component={Registration}
+      options={{ tabBarLabel: 'Registration' }}
+    />
+    <Tab.Screen
+      name="Inventory"
+      component={Inventory}
+      options={{ tabBarLabel: 'Inventory' }}
+    />
+    <Tab.Screen
+      name="Reports"
+      component={Reports}
+      options={{ tabBarLabel: 'Reports' }}
+    />
+    <Tab.Screen
+      name="Accounts"
+      component={Accounts}
+      options={{ tabBarLabel: 'Accounts' }}
+    />
   </Tab.Navigator>
 );
 
 const AppNavigator = () => {
-
   return (
     <Stack.Navigator screenOptions={{ headerShown: false }}>
       <Stack.Screen name="Main" component={TabNavigator} />
@@ -154,18 +173,27 @@ const AppNavigator = () => {
       <Stack.Screen name="Partner" component={Partner} />
       <Stack.Screen name="ViewAllRates" component={ViewAllRates} />
       <Stack.Screen name="PartnerRate" component={PartnerRate} />
-      <Stack.Screen name="PartnerRateAmountPage" component={PartnerRateAmountPage} />
+      <Stack.Screen
+        name="PartnerRateAmountPage"
+        component={PartnerRateAmountPage}
+      />
       <Stack.Screen name="PatientReceipts" component={PatientReceipts} />
       <Stack.Screen name="DownloadRates" component={DownloadRates} />
       <Stack.Screen name="ServiceEstimate" component={ServiceEstimate} />
       <Stack.Screen name="NewEstimate" component={NewEstimate} />
-      <Stack.Screen name="ServiceInvestigations" component={ServiceInvestigations} />
+      <Stack.Screen
+        name="ServiceInvestigations"
+        component={ServiceInvestigations}
+      />
       <Stack.Screen name="ProfilePage" component={ProfilePage} />
       <Stack.Screen name="LocationPage" component={LocationPage} />
       <Stack.Screen name="ListProduct" component={ListProduct} />
       <Stack.Screen name="RequestSample" component={RequestSample} />
       <Stack.Screen name="TrackingSample" component={TrackingSample} />
-      <Stack.Screen name="TrackingInvestigation" component={TrackingInvestigation} />
+      <Stack.Screen
+        name="TrackingInvestigation"
+        component={TrackingInvestigation}
+      />
       <Stack.Screen name="TrackingMap" component={TrackingMap} />
       <Stack.Screen name="CreateTicket" component={CreateTicket} />
       <Stack.Screen name="TicketDashboard" component={TicketDashboard} />
@@ -176,14 +204,21 @@ const AppNavigator = () => {
       <Stack.Screen name="BusinessOverview" component={BusinessOverview} />
       <Stack.Screen name="PartnerReceipts" component={PartnerReceipts} />
       <Stack.Screen name="PartnerLedgerView" component={PartnerLedgerView} />
-      <Stack.Screen name="BusinessOverViewSearch" component={BusinessOverViewSearch} />
+      <Stack.Screen
+        name="BusinessOverViewSearch"
+        component={BusinessOverViewSearch}
+      />
       <Stack.Screen name="PaymentSuccess" component={PaymentSuccess} />
       <Stack.Screen name="clientLedgerView" component={clientLedgerView} />
       <Stack.Screen name="InvoiceManagement" component={InvoiceManagement} />
       <Stack.Screen name="MakePayment" component={MakePayment} />
       <Stack.Screen name="BusinessReports" component={BusinessReports} />
-      <Stack.Screen name="BusinessReportsDetails" component={BusinessReportsDetails} />
+      <Stack.Screen
+        name="BusinessReportsDetails"
+        component={BusinessReportsDetails}
+      />
       <Stack.Screen name="PaymentHistory" component={PaymentHistory} />
+      <Stack.Screen name="RazorpayPayment" component={RazorpayPayment} options={{ headerShown: false }} />
     </Stack.Navigator>
   );
 };

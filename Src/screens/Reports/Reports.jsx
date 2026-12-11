@@ -26,6 +26,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import ReactNativeBlobUtil from 'react-native-blob-util';
 
 const BASE_URL = 'https://lims-testing-api.nirnayanhealthcare.com';
+const PAGE_LIMIT = 10;
 
 export const statusColors = {
   Registered: '#CC6812',
@@ -86,7 +87,7 @@ const CardItem = ({
         <View style={{ flex: 1, marginLeft: 10 }}>
           <Text style={styles.userName}>{item.name}</Text>
           <Text style={styles.userDetails}>
-            {item.gender}, {item.age} Years
+            {item.gender}, {item.age}
           </Text>
         </View>
       </View>
@@ -132,6 +133,25 @@ const CardItem = ({
 };
 
 /* -------------------------------------------------------------------------- */
+/*  Helpers                                                                   */
+/* -------------------------------------------------------------------------- */
+// Strip the time part so date comparisons are reliable
+const startOfDay = d => new Date(d.getFullYear(), d.getMonth(), d.getDate());
+
+// YYYY-MM-DD for the API
+const formatApiDate = date =>
+  `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(
+    2,
+    '0',
+  )}-${String(date.getDate()).padStart(2, '0')}`;
+
+// DD/MM/YYYY for display
+const formatDate = date => {
+  if (!date) return 'Select Date';
+  return date.toLocaleDateString('en-GB');
+};
+
+/* -------------------------------------------------------------------------- */
 /*  Screen                                                                    */
 /* -------------------------------------------------------------------------- */
 export default function Reports({ navigation }) {
@@ -145,9 +165,12 @@ export default function Reports({ navigation }) {
   // Which report is currently downloading (null = none)
   const [downloadingId, setDownloadingId] = useState(null);
 
-  // Dates
+  // Dates (default: last 30 days -> today)
   const today = new Date();
-  const [fromDate, setFromDate] = useState(today);
+  const monthAgo = new Date();
+  monthAgo.setDate(today.getDate() - 30);
+
+  const [fromDate, setFromDate] = useState(monthAgo);
   const [toDate, setToDate] = useState(today);
   const [isPickerVisible, setPickerVisible] = useState(false);
   const [pickerType, setPickerType] = useState(null);
@@ -155,6 +178,9 @@ export default function Reports({ navigation }) {
   // API states
   const [reportData, setReportData] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [page, setPage] = useState(1);
+  const [totalCount, setTotalCount] = useState(0);
 
   const [selectedReportIds, setSelectedReportIds] = useState([]);
 
@@ -169,17 +195,17 @@ export default function Reports({ navigation }) {
       setDownloadingId(item.registration_id);
 
       // Step 1: ask API for the PDF path
-      const response = await ClientService.downloadReport([
+      const apiResponse = await ClientService.downloadReport([
         Number(item.registration_id),
       ]);
 
-      console.log('Download API Response:', response);
+      console.log('Download API Response:', apiResponse);
 
-      if (response?.success !== true || response?.status !== 1) {
+      if (apiResponse?.success !== true || apiResponse?.status !== 1) {
         throw new Error('Report API did not return success.');
       }
 
-      const filePath = response.data?.[0]?.letterhead;
+      const filePath = apiResponse.data?.[0]?.letterhead;
       if (!filePath) {
         throw new Error('Letterhead PDF path is empty.');
       }
@@ -189,7 +215,7 @@ export default function Reports({ navigation }) {
         ? encodeURI(filePath)
         : encodeURI(`${BASE_URL}/${filePath.replace(/^\/+/, '')}`);
 
-      const fileName = `Report_${item.investigationId}_${Date.now()}.pdf`;
+      const fileName = `Report_${item.orderId}_${Date.now()}.pdf`;
       console.log('PDF URL:', fileUrl);
 
       if (Platform.OS === 'android') {
@@ -206,18 +232,18 @@ export default function Reports({ navigation }) {
           }
 
           // Download PDF into temporary cache
-          const response = await ReactNativeBlobUtil.config({
+          const fileResponse = await ReactNativeBlobUtil.config({
             fileCache: true,
             appendExt: 'pdf',
           }).fetch('GET', fileUrl);
 
-          const statusCode = response.info().status;
+          const statusCode = fileResponse.info().status;
 
           if (statusCode !== 200) {
             throw new Error(`Download failed: HTTP ${statusCode}`);
           }
 
-          const tempPath = response.path();
+          const tempPath = fileResponse.path();
 
           // Save PDF into shared Android storage
           const savedPath =
@@ -276,7 +302,7 @@ export default function Reports({ navigation }) {
       status: item.investigations?.[0]?.status || 'Registered',
       name: item.patient_name,
       gender: item.gender,
-      age: item.age,
+      age: item.age, // already comes as "25Y-0M-22D"
       registered: item.registration_date_time
         ? new Date(item.registration_date_time).toLocaleString('en-IN')
         : '',
@@ -311,36 +337,32 @@ export default function Reports({ navigation }) {
     hidePicker();
   };
 
-  // YYYY-MM-DD for the API
-  const formatApiDate = date =>
-    `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(
-      2,
-      '0',
-    )}-${String(date.getDate()).padStart(2, '0')}`;
-
-  // DD/MM/YYYY for display
-  const formatDate = date => {
-    if (!date) return 'Select Date';
-    return date.toLocaleDateString('en-GB');
-  };
-
   /* ------------------------------ Fetch reports -------------------------- */
-  const fetchReportData = async (from, to) => {
+  const fetchReportData = async (from, to, pageNum = 1) => {
+    const isFirstPage = pageNum === 1;
+
     try {
-      setLoading(true);
+      if (isFirstPage) {
+        setLoading(true);
+      } else {
+        setLoadingMore(true);
+      }
 
       const clientId = await AsyncStorage.getItem('user_id');
 
       if (!clientId) {
         Alert.alert('Error', 'Client ID not found');
         setReportData([]);
+        setTotalCount(0);
         return;
       }
 
       const params = {
-        clientId: clientId,
+        clientId,
         fromDate: formatApiDate(from),
         toDate: formatApiDate(to),
+        limit: PAGE_LIMIT,
+        page: pageNum,
       };
 
       console.log('Report Request Params:', params);
@@ -349,18 +371,26 @@ export default function Reports({ navigation }) {
 
       console.log('Report Data:', result);
 
-      setReportData(Array.isArray(result) ? result : []);
+      const rows = Array.isArray(result?.data) ? result.data : [];
+
+      setReportData(prev => (isFirstPage ? rows : [...prev, ...rows]));
+      setTotalCount(Number(result?.total_count) || 0);
+      setPage(pageNum);
     } catch (error) {
       console.log('Fetch Report Error:', error);
-      setReportData([]);
+      if (isFirstPage) {
+        setReportData([]);
+        setTotalCount(0);
+      }
       Alert.alert('Error', 'Unable to fetch reports');
     } finally {
       setLoading(false);
+      setLoadingMore(false);
     }
   };
 
   useEffect(() => {
-    fetchReportData(fromDate, toDate);
+    fetchReportData(fromDate, toDate, 1);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -370,14 +400,22 @@ export default function Reports({ navigation }) {
       return;
     }
 
-    if (fromDate > toDate) {
+    // Compare only the date part, ignore time of day
+    if (startOfDay(fromDate) > startOfDay(toDate)) {
       Alert.alert('Invalid Date', 'From Date cannot be greater than To Date.');
       return;
     }
 
     setFilterModal(false);
-    fetchReportData(fromDate, toDate);
+    fetchReportData(fromDate, toDate, 1);
   };
+
+  const handleLoadMore = () => {
+    if (loadingMore || loading) return;
+    fetchReportData(fromDate, toDate, page + 1);
+  };
+
+  const hasMore = reportData.length < totalCount;
 
   /* ------------------------------ ReportList data ------------------------ */
   const reportsData = [
@@ -492,16 +530,32 @@ export default function Reports({ navigation }) {
                 Loading reports...
               </Text>
             ) : formattedReports.length > 0 ? (
-              formattedReports.map((item, index) => (
-                <CardItem
-                  key={item.registration_id || index}
-                  item={item}
-                  downloadingId={downloadingId}
-                  onOpenInvestigation={() => setInvestigationModal(true)}
-                  onDownload={handleDownloadReport}
-                  onShare={() => setDownloadShare(true)}
-                />
-              ))
+              <>
+                {formattedReports.map((item, index) => (
+                  <CardItem
+                    key={item.registration_id || index}
+                    item={item}
+                    downloadingId={downloadingId}
+                    onOpenInvestigation={() => setInvestigationModal(true)}
+                    onDownload={handleDownloadReport}
+                    onShare={() => setDownloadShare(true)}
+                  />
+                ))}
+
+                {hasMore && (
+                  <TouchableOpacity
+                    style={styles.loadMoreBtn}
+                    onPress={handleLoadMore}
+                    disabled={loadingMore}
+                  >
+                    <Text style={styles.loadMoreText}>
+                      {loadingMore
+                        ? 'Loading...'
+                        : `Load More (${reportData.length} of ${totalCount})`}
+                    </Text>
+                  </TouchableOpacity>
+                )}
+              </>
             ) : (
               <Text style={{ textAlign: 'center', padding: 20, color: '#999' }}>
                 No Reports Found , Please Check Once Filter Date.
@@ -525,7 +579,7 @@ export default function Reports({ navigation }) {
                   >
                     <Text style={GlobalStyles.closeIcon}>✕</Text>
                   </TouchableOpacity>
-                  <ReportList
+                  <ReportList 
                     data={reportsData}
                     selectedIds={selectedReportIds}
                     onToggleSelect={handleToggleSelect}
@@ -810,6 +864,23 @@ const styles = StyleSheet.create({
     resizeMode: 'contain',
   },
   // Download And Share Modal End
+
+  // Load more
+  loadMoreBtn: {
+    marginHorizontal: 16,
+    marginVertical: 12,
+    paddingVertical: 12,
+    borderWidth: 1,
+    borderColor: '#00A651',
+    borderRadius: 10,
+    alignItems: 'center',
+  },
+  loadMoreText: {
+    fontFamily: 'Poppins-Medium',
+    fontSize: 14,
+    lineHeight: 17,
+    color: '#00A651',
+  },
 
   orderCard: {
     backgroundColor: '#FFF',
