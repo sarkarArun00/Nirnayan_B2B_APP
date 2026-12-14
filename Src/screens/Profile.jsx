@@ -185,7 +185,7 @@ const ProfileScreen = () => {
             </TouchableOpacity>
             <TouchableOpacity
               style={styles.menuItem}
-              onPress={() => navigation.navigate('Accounts')}
+              onPress={() => navigation.navigate('TrackingSample')}
             >
               <Image
                 style={styles.menuImg}

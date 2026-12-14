@@ -27,8 +27,7 @@ import Ionicons from 'react-native-vector-icons/Ionicons';
 import ClientService from '../services/client_service';
 import { calculateOverdueDays, formatDueDate } from '../utils/dateUtils';
 import { getSession } from '../utils/session';
-
-
+import LinearGradient from 'react-native-linear-gradient';
 
 const AnimatedNumber = ({
   value = 0,
@@ -320,25 +319,77 @@ const HomeScreen = () => {
   }, [appliedRange, loadDashboard, fetchPartners, fetchOutstandingBalance]);
 
   // ---------- Render helpers ----------
-const renderTrend = value => {
-  const v = Number(value ?? 0);
-  const up = v >= 0;
-  return (
-    <View style={styles.testInc}>
-      <Ionicons
-        name={up ? 'trending-up' : 'trending-down'}
-        size={20}
-        color={up ? '#4EBA2C' : '#F43E3E'}
-      />
-      <AnimatedNumber
-        value={v}
-        style={up ? styles.testIncTitle : styles.testIncTitle2}
-        format={n => `${up ? '+' : ''}${Number(n.toFixed(2))}%`}
-      />
-    </View>
-  );
-};
+  const renderTrend = value => {
+    const v = Number(value ?? 0);
+    const up = v >= 0;
+    return (
+      <View style={styles.testInc}>
+        <Ionicons
+          name={up ? 'trending-up' : 'trending-down'}
+          size={20}
+          color={up ? '#4EBA2C' : '#F43E3E'}
+        />
+        <AnimatedNumber
+          value={v}
+          style={up ? styles.testIncTitle : styles.testIncTitle2}
+          format={n => `${up ? '+' : ''}${Number(n.toFixed(2))}%`}
+        />
+      </View>
+    );
+  };
+  // Silver button with a shine that sweeps across every 1 second
+  const ShinyPayButton = ({ onPress, title = 'Pay Now' }) => {
+    const [btnWidth, setBtnWidth] = useState(0);
+    const shine = useRef(new Animated.Value(0)).current;
 
+    useEffect(() => {
+      const loop = Animated.loop(
+        Animated.timing(shine, {
+          toValue: 1,
+          duration: 2200,
+          easing: Easing.linear,
+          useNativeDriver: true,
+        }),
+      );
+      loop.start();
+      return () => loop.stop();
+    }, [shine]);
+
+    const translateX = shine.interpolate({
+      inputRange: [0, 1],
+      outputRange: [-80, btnWidth + 80],
+    });
+
+    return (
+      <TouchableOpacity
+        style={styles.creditSumPayBtn}
+        onPress={onPress}
+        onLayout={e => setBtnWidth(e.nativeEvent.layout.width)}
+        activeOpacity={0.8}
+      >
+        <Text style={styles.creditSumPayBtnText}>{title}</Text>
+
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            styles.creditSumShine,
+            { transform: [{ translateX }, { skewX: '-20deg' }] },
+          ]}
+        >
+          <LinearGradient
+            colors={[
+              'rgba(255,255,255,0)',
+              'rgba(255,255,255,0.85)',
+              'rgba(255,255,255,0)',
+            ]}
+            start={{ x: 0, y: 0.5 }}
+            end={{ x: 1, y: 0.5 }}
+            style={StyleSheet.absoluteFill}
+          />
+        </Animated.View>
+      </TouchableOpacity>
+    );
+  };
   return (
     <SafeAreaView>
       <ScrollView
@@ -385,140 +436,139 @@ const renderTrend = value => {
 
           {/* Dashboard Cards */}
           <ScrollView
-  horizontal
-  showsHorizontalScrollIndicator={false}
-  contentContainerStyle={styles.scrollContent}
->
-  {/* Business Trends */}
-  <View style={styles.card}>
-    <ImageBackground
-      source={require('../../assets/ccard4.png')}
-      imageStyle={{ borderRadius: 12 }}
-      style={styles.cardbackground}
-      resizeMode="cover"
-      
-    >
-      <View style={styles.icon}>
-        <Image
-          source={require('../../assets/icn-test1.png')}
-          style={styles.iconImg}
-        />
-      </View>
-      <Text style={styles.title}>Business Trends</Text>
-      <Text style={styles.Buttomtitle}>Total Business</Text>
-      {loading ? (
-        <Text style={styles.subTitle}>...</Text>
-      ) : (
-        <AnimatedNumber
-          value={dashboard?.totalBusinessAmount ?? 0}
-          style={styles.subTitle}
-          format={n => formatINR(Math.round(n))}
-        />
-      )}
-      {!loading && renderTrend(dashboard?.diffPercentBusiness)}
-    </ImageBackground>
-  </View>
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.scrollContent}
+          >
+            {/* Business Trends */}
+            <View style={styles.card}>
+              <ImageBackground
+                source={require('../../assets/ccard4.png')}
+                imageStyle={{ borderRadius: 12 }}
+                style={styles.cardbackground}
+                resizeMode="cover"
+              >
+                <View style={styles.icon}>
+                  <Image
+                    source={require('../../assets/icn-test1.png')}
+                    style={styles.iconImg}
+                  />
+                </View>
+                <Text style={styles.title}>Business Trends</Text>
+                <Text style={styles.Buttomtitle}>Total Business</Text>
+                {loading ? (
+                  <Text style={styles.subTitle}>...</Text>
+                ) : (
+                  <AnimatedNumber
+                    value={dashboard?.totalBusinessAmount ?? 0}
+                    style={styles.subTitle}
+                    format={n => formatINR(Math.round(n))}
+                  />
+                )}
+                {!loading && renderTrend(dashboard?.diffPercentBusiness)}
+              </ImageBackground>
+            </View>
 
-  {/* Tests Registration */}
-  <View style={styles.card}>
-    <ImageBackground
-      source={require('../../assets/card1.png')}
-      imageStyle={{ borderRadius: 12 }}
-      style={styles.cardbackground}
-      resizeMode="cover"
-    >
-      <View style={styles.icon}>
-        <Image
-          source={require('../../assets/icn-test2.png')}
-          style={styles.iconImg}
-        />
-      </View>
-      <Text style={styles.title}>Tests Registration</Text>
-      <Text style={styles.Buttomtitle}>Total Count</Text>
-      {loading ? (
-        <Text style={styles.subTitle}>...</Text>
-      ) : (
-        <AnimatedNumber
-          value={dashboard?.registrationsCurrent ?? 0}
-          style={styles.subTitle}
-        />
-      )}
-      {!loading && renderTrend(dashboard?.diffPercentReg)}
-    </ImageBackground>
-  </View>
+            {/* Tests Registration */}
+            <View style={styles.card}>
+              <ImageBackground
+                source={require('../../assets/card1.png')}
+                imageStyle={{ borderRadius: 12 }}
+                style={styles.cardbackground}
+                resizeMode="cover"
+              >
+                <View style={styles.icon}>
+                  <Image
+                    source={require('../../assets/icn-test2.png')}
+                    style={styles.iconImg}
+                  />
+                </View>
+                <Text style={styles.title}>Tests Registration</Text>
+                <Text style={styles.Buttomtitle}>Total Count</Text>
+                {loading ? (
+                  <Text style={styles.subTitle}>...</Text>
+                ) : (
+                  <AnimatedNumber
+                    value={dashboard?.registrationsCurrent ?? 0}
+                    style={styles.subTitle}
+                  />
+                )}
+                {!loading && renderTrend(dashboard?.diffPercentReg)}
+              </ImageBackground>
+            </View>
 
-  {/* Ready Reports */}
-  <View style={styles.card}>
-    <ImageBackground
-      source={require('../../assets/card2.png')}
-      imageStyle={{ borderRadius: 12 }}
-      style={styles.cardbackground}
-      resizeMode="cover"
-    >
-      <View style={styles.icon}>
-        <Image
-          source={require('../../assets/icn-test3.png')}
-          style={styles.iconImg}
-        />
-      </View>
-      <Text style={styles.title}>Ready Reports</Text>
-      <Text style={styles.Buttomtitle}>Total Report</Text>
-      {loading ? (
-        <Text style={styles.subTitle}>...</Text>
-      ) : (
-        <AnimatedNumber
-          value={dashboard?.totalReportDispatched ?? 0}
-          style={styles.subTitle}
-        />
-      )}
-      {!loading && (
-        <View style={styles.testInc}>
-          <AnimatedNumber
-            value={dashboard?.totalPatient ?? 0}
-            style={styles.testIncTitle}
-            format={n => `Patients ${Math.round(n)}`}
-          />
-        </View>
-      )}
-    </ImageBackground>
-  </View>
+            {/* Ready Reports */}
+            <View style={styles.card}>
+              <ImageBackground
+                source={require('../../assets/card2.png')}
+                imageStyle={{ borderRadius: 12 }}
+                style={styles.cardbackground}
+                resizeMode="cover"
+              >
+                <View style={styles.icon}>
+                  <Image
+                    source={require('../../assets/icn-test3.png')}
+                    style={styles.iconImg}
+                  />
+                </View>
+                <Text style={styles.title}>Ready Reports</Text>
+                <Text style={styles.Buttomtitle}>Total Report</Text>
+                {loading ? (
+                  <Text style={styles.subTitle}>...</Text>
+                ) : (
+                  <AnimatedNumber
+                    value={dashboard?.totalReportDispatched ?? 0}
+                    style={styles.subTitle}
+                  />
+                )}
+                {!loading && (
+                  <View style={styles.testInc}>
+                    <AnimatedNumber
+                      value={dashboard?.totalPatient ?? 0}
+                      style={styles.testIncTitle}
+                      format={n => `Patients ${Math.round(n)}`}
+                    />
+                  </View>
+                )}
+              </ImageBackground>
+            </View>
 
-  {/* Support Ticket */}
-  <View style={styles.card}>
-    <ImageBackground
-      source={require('../../assets/card3.png')}
-      imageStyle={{ borderRadius: 12 }}
-      style={styles.cardbackground}
-      resizeMode="cover"
-    >
-      <View style={styles.icon}>
-        <Image
-          source={require('../../assets/icn-test4.png')}
-          style={styles.iconImg}
-        />
-      </View>
-      <Text style={styles.Buttomtitle}>Support Ticket</Text>
-      <Text style={styles.Buttomtitle}>Open Tickets</Text>
-      {loading ? (
-        <Text style={styles.subTitle}>...</Text>
-      ) : (
-        <AnimatedNumber
-          value={dashboard?.ticketCount ?? 0}
-          style={styles.subTitle}
-        />
-      )}
-      {!loading && (
-        <View style={styles.testInc}>
-          <AnimatedNumber
-            value={dashboard?.highPriorityTicketCount ?? 0}
-            style={styles.testIncTitle2}
-            format={n => `High priority ${Math.round(n)}`}
-          />
-        </View>
-      )}
-    </ImageBackground>
-  </View>
-</ScrollView>
+            {/* Support Ticket */}
+            <View style={styles.card}>
+              <ImageBackground
+                source={require('../../assets/card3.png')}
+                imageStyle={{ borderRadius: 12 }}
+                style={styles.cardbackground}
+                resizeMode="cover"
+              >
+                <View style={styles.icon}>
+                  <Image
+                    source={require('../../assets/icn-test4.png')}
+                    style={styles.iconImg}
+                  />
+                </View>
+                <Text style={styles.Buttomtitle}>Support Ticket</Text>
+                <Text style={styles.Buttomtitle}>Open Tickets</Text>
+                {loading ? (
+                  <Text style={styles.subTitle}>...</Text>
+                ) : (
+                  <AnimatedNumber
+                    value={dashboard?.ticketCount ?? 0}
+                    style={styles.subTitle}
+                  />
+                )}
+                {!loading && (
+                  <View style={styles.testInc}>
+                    <AnimatedNumber
+                      value={dashboard?.highPriorityTicketCount ?? 0}
+                      style={styles.testIncTitle2}
+                      format={n => `High priority ${Math.round(n)}`}
+                    />
+                  </View>
+                )}
+              </ImageBackground>
+            </View>
+          </ScrollView>
 
           {/* Quick Actions Section */}
           <ImageBackground
@@ -601,10 +651,9 @@ const renderTrend = value => {
                     </Text>
                   </Text>
                 </View>
-                <TouchableOpacity style={styles.accSumPayBtn}>
-                  <Text style={styles.accSumPayText}>Pay Now</Text>
-                  <Ionicons name="chevron-forward" size={16} color="#fff" />
-                </TouchableOpacity>
+                <ShinyPayButton
+                  onPress={() => navigation.navigate('MakePayment')}
+                />
               </View>
               <View style={styles.accSumFooter}>
                 <View style={styles.pendingInvoiceRow}>
@@ -1316,5 +1365,27 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontFamily: 'Poppins-SemiBold',
     textAlign: 'center',
+  },
+  creditSumPayBtn: {
+    elevation: 3,
+    backgroundColor: '#222', // silver
+    borderRadius: 8,
+    paddingVertical: 12,
+    paddingHorizontal: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden', // clips the shine to the button
+  },
+  creditSumPayBtnText: {
+    fontFamily: 'Poppins-SemiBold',
+    fontSize: 13,
+    lineHeight: 16,
+    color: '#C0C0C0', // dark text reads better on silver
+  },
+  creditSumShine: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    width: 60,
   },
 });

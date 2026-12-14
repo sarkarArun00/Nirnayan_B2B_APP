@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useRef } from 'react';
+import React, { useState, useCallback, useRef, useEffect } from 'react';
 import {
   View,
   Text,
@@ -12,7 +12,10 @@ import {
   Modal,
   ActivityIndicator,
   RefreshControl,
+  Animated,
+  Easing,
   Platform,
+  BackHandler,
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { GlobalStyles } from '../../GlobalStyles';
@@ -142,7 +145,59 @@ const pctChange = (curr, prev) => {
   if (!p) return null;
   return ((Number(curr) - p) / p) * 100;
 };
+// Silver button with a shine that sweeps across every 1 second
+const ShinyPayButton = ({ onPress, title = 'Pay Now' }) => {
+  const [btnWidth, setBtnWidth] = useState(0);
+  const shine = useRef(new Animated.Value(0)).current;
 
+  useEffect(() => {
+    const loop = Animated.loop(
+      Animated.timing(shine, {
+        toValue: 1,
+        duration: 2200,
+        easing: Easing.linear,
+        useNativeDriver: true,
+      }),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [shine]);
+
+  const translateX = shine.interpolate({
+    inputRange: [0, 1],
+    outputRange: [-80, btnWidth + 80],
+  });
+
+  return (
+    <TouchableOpacity
+      style={styles.creditSumPayBtn}
+      onPress={onPress}
+      onLayout={e => setBtnWidth(e.nativeEvent.layout.width)}
+      activeOpacity={0.8}
+    >
+      <Text style={styles.creditSumPayBtnText}>{title}</Text>
+
+      <Animated.View
+        pointerEvents="none"
+        style={[
+          styles.creditSumShine,
+          { transform: [{ translateX }, { skewX: '-20deg' }] },
+        ]}
+      >
+        <LinearGradient
+          colors={[
+            'rgba(255,255,255,0)',
+            'rgba(255,255,255,0.85)',
+            'rgba(255,255,255,0)',
+          ]}
+          start={{ x: 0, y: 0.5 }}
+          end={{ x: 1, y: 0.5 }}
+          style={StyleSheet.absoluteFill}
+        />
+      </Animated.View>
+    </TouchableOpacity>
+  );
+};
 // One reusable card
 const SummaryCard = ({
   bg,
@@ -187,6 +242,48 @@ function Accounts({ navigation, route }) {
   const [activeTab, setActiveTab] = useState('patient');
   const [reciveAmount, setReciveAmount] = useState(false);
   const [paymentTypeMdl, setPaymentTypeMdl] = useState(false);
+
+  // ---------- Partner modes on the same screen ----------
+  // receiveMode = "Partner Received Amount" (only Receive Amount button)
+  // ledgerMode  = "View Ledger" (only ledger icon button)
+  const [receiveMode, setReceiveMode] = useState(false);
+  const [ledgerMode, setLedgerMode] = useState(false);
+  const partnerMode = receiveMode || ledgerMode;
+
+  const openReceiveMode = () => {
+    setLedgerMode(false);
+    setReceiveMode(true);
+    setActiveTab('partner'); // useFocusEffect below fetches partners automatically
+  };
+
+  const openLedgerMode = () => {
+    setReceiveMode(false);
+    setLedgerMode(true);
+    setActiveTab('partner');
+  };
+
+  const closePartnerMode = () => {
+    setReceiveMode(false);
+    setLedgerMode(false);
+    setActiveTab('patient');
+  };
+
+  const handleBack = () => {
+    if (partnerMode) closePartnerMode();
+    else navigation.goBack();
+  };
+
+  // Android hardware back button: leave partner mode first
+  useEffect(() => {
+    if (!partnerMode) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      setReceiveMode(false);
+      setLedgerMode(false);
+      setActiveTab('patient');
+      return true;
+    });
+    return () => sub.remove();
+  }, [partnerMode]);
 
   // ---------- Credit summary ----------
   const [outstandingBalance, setOutstandingBalance] = useState(0);
@@ -588,12 +685,18 @@ function Accounts({ navigation, route }) {
           <View style={GlobalStyles.flexdv}>
             <TouchableOpacity
               style={GlobalStyles.leftArrow}
-              onPress={() => navigation.goBack()}
+              onPress={handleBack}
             >
               <View style={GlobalStyles.arrowBox}>
                 <Image source={require('../../../assets/arrow1.png')} />
               </View>
-              <Text style={GlobalStyles.titleText}>Business Overview</Text>
+              <Text style={GlobalStyles.titleText}>
+                {receiveMode
+                  ? 'Partner Received Amount'
+                  : ledgerMode
+                  ? 'Partner View Ledger'
+                  : 'Business Overview'}
+              </Text>
             </TouchableOpacity>
 
             <View style={GlobalStyles.rightSection}>
@@ -633,6 +736,8 @@ function Accounts({ navigation, route }) {
           </TouchableOpacity>
         </View>
 
+        {!partnerMode && (
+        <>
         {/* Top cards */}
         <View style={styles.busiRevCardMain}>
           <SummaryCard
@@ -728,14 +833,7 @@ function Accounts({ navigation, route }) {
               >
                 {isOverdue ? `${overDueDays} days overdue` : 'No overdue days'}
               </Text>
-              <TouchableOpacity
-                style={styles.creditSumPayBtn}
-                onPress={() => {
-                  // TODO: navigate to your pay screen
-                }}
-              >
-                <Text style={styles.creditSumPayBtnText}>Pay Now</Text>
-              </TouchableOpacity>
+              <ShinyPayButton onPress={() => navigation.navigate('MakePayment')} />
             </View>
           </View>
 
@@ -766,7 +864,7 @@ function Accounts({ navigation, route }) {
           <View style={styles.quickActionsRow}>
             <TouchableOpacity
               style={styles.quickActionCard}
-              onPress={() => navigation.navigate('PartnerReceipts')}
+              onPress={openReceiveMode}
             >
               <View style={styles.quickActionIconPink}>
                 <Image
@@ -774,13 +872,15 @@ function Accounts({ navigation, route }) {
                   style={styles.quickActionIcon}
                 />
               </View>
-              <Text style={styles.quickActionLabel}>Receive Amount</Text>
+              <Text style={styles.quickActionLabel} numberOfLines={2}>
+                Received Amount
+              </Text>
             </TouchableOpacity>
             <TouchableOpacity
               style={styles.quickActionCard}
-              onPress={() => navigation.navigate('PartnerLedgerView')}
+              onPress={openLedgerMode}
             >
-              <View style={styles.quickActionIconBlue}>
+              <View style={styles.quickActionIconBlue}> 
                 <Image
                   source={require('../../../assets/settlementicon.png')}
                   style={styles.quickActionIcon}
@@ -823,6 +923,9 @@ function Accounts({ navigation, route }) {
             {activeTab === 'partner' && <View style={styles.activeLine} />}
           </TouchableOpacity>
         </View>
+
+        </>
+        )}
 
         {/* PATIENT TAB */}
         {activeTab === 'patient' && (
@@ -1028,7 +1131,7 @@ function Accounts({ navigation, route }) {
 
                       {/* FOOTER BUTTON ROW */}
                       <View style={styles.partDtFooter}>
-                        {canReceive ? (
+                        {canReceive && !ledgerMode ? (
                           <TouchableOpacity
                             style={[
                               GlobalStyles.applyBtnFullWidth,
@@ -1044,6 +1147,7 @@ function Accounts({ navigation, route }) {
                           <View style={{ flex: 1 }} />
                         )}
 
+                        {!receiveMode && (
                         <TouchableOpacity
                           style={styles.partDtFooterIconBtn}
                           onPress={() =>
@@ -1060,6 +1164,7 @@ function Accounts({ navigation, route }) {
                             style={styles.partDtFooterIcon}
                           />
                         </TouchableOpacity>
+                        )}
                       </View>
                     </TouchableOpacity>
                   </View>
@@ -1644,7 +1749,7 @@ const styles = StyleSheet.create({
     rowGap: 15,
     padding: 16,
   },
-  busiRevCardInn: { borderWidth: 1, borderRadius: 15, width: '48%',elevation: 3, },
+  busiRevCardInn: { borderWidth: 1, borderRadius: 15, width: '48%', elevation: 3 },
   busiRevCard: {
     flex: 1,
     height: 125,
@@ -1703,7 +1808,7 @@ const styles = StyleSheet.create({
   },
 
   // Credit Summary
-  creditSumGradientBox: { padding: 16 ,elevation: 3,},
+  creditSumGradientBox: { padding: 16, elevation: 3 },
   creditSumTitle: {
     fontFamily: 'Poppins-Medium',
     fontSize: 13,
@@ -1751,20 +1856,6 @@ const styles = StyleSheet.create({
     lineHeight: 14,
     color: '#C71E1E',
     paddingBottom: 5,
-  },
-  creditSumPayBtn: {
-    elevation: 3,
-    backgroundColor: '#00A651',
-    borderRadius: 8,
-    paddingVertical: 12,
-    paddingHorizontal: 20,
-    alignItems: 'flex-end',
-  },
-  creditSumPayBtnText: {
-    fontFamily: 'Poppins-SemiBold',
-    fontSize: 13,
-    lineHeight: 16,
-    color: '#FFF',
   },
   creditSumFooter: {
     flexDirection: 'row',
@@ -1835,6 +1926,7 @@ const styles = StyleSheet.create({
   },
   quickActionIcon: { width: 20, height: 20, resizeMode: 'contain' },
   quickActionLabel: {
+    flex: 1,
     fontFamily: 'Poppins-Medium',
     fontSize: 12,
     lineHeight: 15,
@@ -2346,5 +2438,29 @@ const styles = StyleSheet.create({
     fontFamily: 'Poppins-SemiBold',
     fontSize: 13,
     color: '#fff',
+  },
+
+  // Pay Now button with shine (the old duplicate creditSumPayBtn above was removed)
+  creditSumPayBtn: {
+    elevation: 3,
+    backgroundColor: '#00A651',
+    borderRadius: 8,
+    paddingVertical: 12,
+    paddingHorizontal: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden', // clips the shine to the button
+  },
+  creditSumPayBtnText: {
+    fontFamily: 'Poppins-SemiBold',
+    fontSize: 13,
+    lineHeight: 16,
+    color: '#FFF',
+  },
+  creditSumShine: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    width: 60,
   },
 });

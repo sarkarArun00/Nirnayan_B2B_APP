@@ -194,7 +194,9 @@ const AppNavigator = () => {
         name="TrackingInvestigation"
         component={TrackingInvestigation}
       />
+
       <Stack.Screen name="TrackingMap" component={TrackingMap} />
+      <Stack.Screen name="Accounts" component={Accounts} />
       <Stack.Screen name="CreateTicket" component={CreateTicket} />
       <Stack.Screen name="TicketDashboard" component={TicketDashboard} />
       <Stack.Screen name="TicketDetails" component={TicketDetails} />
