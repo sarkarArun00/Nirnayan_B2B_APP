@@ -5,7 +5,7 @@ import { GlobalStyles } from '../../GlobalStyles';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import ClientService from '../../services/client_service';
-import AlertModal from '../../componenets/AlertModal';
+import AlertModal from '../../components/AlertModal';
 import * as ImagePicker from 'react-native-image-picker';
 import { BASE_API_URL } from '../../services/API';
 
@@ -52,6 +52,7 @@ function ProfilePage() {
     const [alertType, setAlertType] = useState('success');  // 'success' | 'error' | 'warning'
     const [showImagePicker, setShowImagePicker] = useState(false);
     const [propic, setPropic] = useState('');
+    const [imageVersion, setImageVersion] = useState(Date.now()); // cache-buster for profile image
 
     const route = useRoute();
     useEffect(() => {
@@ -143,6 +144,8 @@ function ProfilePage() {
             const res = await ClientService.updateProfilePicture(formData);
 
             if (res.status === 1) {
+                await fetchClientDetails();      // reload the new picture URL + bust image cache
+                setEditModalVisible(false);      // close the photo modal
                 showAlert("Profile picture updated successfully!", "success");
             } else {
                 showAlert(res.message || "Could not update profile picture", "warning");
@@ -150,7 +153,7 @@ function ProfilePage() {
 
         } catch (err) {
             console.log("Upload Error:", err);
-            showAlert(err?.response?.data?.message || "Upload failed", "danger");
+            showAlert(err?.response?.data?.message || "Upload failed", "error");
         }
     };
 
@@ -180,19 +183,19 @@ function ProfilePage() {
                 break;
             case 2:
                 setPasswordStrengthLabel("Weak");
-                setPasswordStrengthColor("#fdf914ff"); // orange
+                setPasswordStrengthColor("#fdf914ff"); // yellow
                 break;
             case 3:
                 setPasswordStrengthLabel("Medium");
-                setPasswordStrengthColor("#fd7e14"); // yellow
+                setPasswordStrengthColor("#fd7e14"); // orange
                 break;
             case 4:
                 setPasswordStrengthLabel("Strong");
-                setPasswordStrengthColor("#56fd14ff"); // green
+                setPasswordStrengthColor("#56fd14ff"); // light green
                 break;
             case 5:
                 setPasswordStrengthLabel("Very Strong");
-                setPasswordStrengthColor("#28a745"); // blue
+                setPasswordStrengthColor("#28a745"); // green
                 break;
         }
     };
@@ -301,12 +304,12 @@ function ProfilePage() {
                 setCurrentPassword("");
                 setNewPassword("");
                 setConfirmPassword("");
-                setErrors({});
+                setCurrentErr("");
+                setNewErr("");
+                setConfirmErr("");
                 showAlert("Password Updated successfully!", "success");
             }
             else if (res.status == 0) {
-                console.log("hitt5");
-
                 showAlert(res.data, "warning");
             }
 
@@ -377,8 +380,9 @@ function ProfilePage() {
                         ? `${BASE_API_URL}${response.data.profilePic}`
                         : ""
                 );
+                setImageVersion(Date.now()); // force the profile image to reload
                 setBusinessAddress(response.data.address || "");
-                setLatLong(response.data.latitude+' , '+response.data.longitude || "")
+                setLatLong(response.data.latitude + ' , ' + response.data.longitude || "");
 
             }
         } catch (error) {
@@ -417,10 +421,11 @@ function ProfilePage() {
                 <View>
                     <View style={styles.proImgSec}>
                         <Image
+                            key={imageVersion}
                             style={styles.proImg}
                             source={
                                 propic
-                                    ? { uri: propic }
+                                    ? { uri: `${propic}?v=${imageVersion}`, cache: 'reload' }
                                     : require('../../../assets/profile2.png')
                             }
                         />
@@ -513,7 +518,7 @@ function ProfilePage() {
 
                             <ScrollView style={{ paddingTop: 14 }} showsVerticalScrollIndicator={false}>
 
-                                {/* Display Name (Disabled) */}
+                                {/* Display Name */}
                                 <View style={GlobalStyles.inpBox}>
                                     <Text style={GlobalStyles.label}>Display Name</Text>
                                     <TextInput
@@ -957,7 +962,7 @@ const styles = StyleSheet.create({
         position: 'relative',
         flexDirection: 'row',
         alignItems: 'center',
-        gap: '10',
+        gap: 10,
         paddingVertical: 16,
         borderBottomWidth: 1,
         borderBottomColor: '#D7D7D7',

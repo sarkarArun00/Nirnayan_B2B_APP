@@ -6,7 +6,7 @@ import { Picker } from '@react-native-picker/picker';
 import { useNavigation } from '@react-navigation/native';
 import PartnerService from '../../../services/partner_service';
 import { useRoute } from '@react-navigation/native';
-import AlertModal from '../../../componenets/AlertModal';
+import AlertModal from '../../../components/AlertModal';
 
 function PartnerRate() {
     const navigation = useNavigation();

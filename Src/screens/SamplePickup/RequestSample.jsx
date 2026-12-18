@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
-import { useNavigation } from '@react-navigation/native';
+import { useNavigation, useRoute } from '@react-navigation/native';
 import {
   View,
   Text,
@@ -15,58 +15,36 @@ import {
   ImageBackground,
   Image,
   ActivityIndicator,
+  Keyboard,
 } from 'react-native';
 import dayjs from 'dayjs';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import Icon from 'react-native-vector-icons/Ionicons';
 import { GlobalStyles } from '../../GlobalStyles';
-import DateTimePicker, {
-  DateTimePickerAndroid,
-} from '@react-native-community/datetimepicker';
 import DateTimePickerModal from 'react-native-modal-datetime-picker';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import ClientService from '../../services/client_service';
 
-const patientsData = [
-  {
-    id: '1',
-    name: 'Syed Aman Abdullah',
-    gender: 'male',
-    code: 'PR/20251016/XXXX',
-    age: '45Y-0M-0D',
-  },
-  {
-    id: '2',
-    name: 'Maya Sarkar',
-    gender: 'female',
-    code: 'PR/20251016/XXXX',
-    age: '45Y-0M-0D',
-  },
-  {
-    id: '3',
-    name: 'Arun Sarkar',
-    gender: 'male',
-    code: 'PR/20251016/XXXX',
-    age: '45Y-0M-0D',
-  },
-  {
-    id: '4',
-    name: 'Avik Sarkar',
-    gender: 'male',
-    code: 'PR/20251016/XXXX',
-    age: '45Y-0M-0D',
-  },
-  {
-    id: '5',
-    name: 'Jai Sarkar',
-    gender: 'male',
-    code: 'PR/20251016/XXXX',
-    age: '45Y-0M-0D',
-  },
-];
+// "03:00:00" + "03:30:00" -> "03:00 AM to 03:30 AM"
+const formatRange = r =>
+  `${dayjs(`2000-01-01 ${r.fromTime}`).format('hh:mm A')} to ${dayjs(
+    `2000-01-01 ${r.toTime}`,
+  ).format('hh:mm A')}`;
 
 function RequestSample() {
   const navigation = useNavigation();
+  const route = useRoute();
+
+  // ---------- EDIT MODE ----------
+  // When opened from TrackingSample -> Edit, requestId is passed.
+  const requestId = route.params?.requestId;
+  const isEdit = !!requestId;
+
+  const [editMappings, setEditMappings] = useState([]); // saved patient_mappings from API
+  const [loadingExisting, setLoadingExisting] = useState(false);
+  const pendingTimeRef = useRef(null); // saved "03:00 AM to 03:30 AM", matched after rounds load
+  const roundsReqRef = useRef(0); // ignores out-of-order rounds responses
+
   const [patientModal, setPatientModal] = useState(false);
   const [isEnabled, setIsEnabled] = useState(false);
   const toggleSwitch = () => setIsEnabled(previousState => !previousState);
@@ -76,7 +54,7 @@ function RequestSample() {
   const today = dayjs();
   const [rounds, setRounds] = useState([]);
   const [loadingRounds, setLoadingRounds] = useState(false);
-  // States
+
   const [selectedMonth, setSelectedMonth] = useState(today.month());
   const [selectedDate, setSelectedDate] = useState(today);
   const [selectedTime, setSelectedTime] = useState(null);
@@ -86,12 +64,14 @@ function RequestSample() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [fromDate, setFromDate] = useState(null);
   const [toDate, setToDate] = useState(null);
-  const [showPicker, setShowPicker] = useState({ visible: false, type: '' });
 
   const [isDatePickerVisible, setDatePickerVisibility] = useState(false);
-  const [pickerType, setPickerType] = useState(''); // '
+  const [pickerType, setPickerType] = useState('');
   const [loadingPatients, setLoadingPatients] = useState(false);
-  const [searchText, setSearchText] = useState(''); // add this
+  const [searchText, setSearchText] = useState('');
+
+  const [patients, setPatients] = useState([]);
+  const [selectedIds, setSelectedIds] = useState([]);
 
   const confirmPatients = () => {
     if (selectedIds.length === 0) {
@@ -100,6 +80,7 @@ function RequestSample() {
     }
     setPatientModal(false);
   };
+
   // Months list
   const allMonths = useMemo(
     () =>
@@ -110,8 +91,6 @@ function RequestSample() {
     [],
   );
 
-  const [patients, setPatients] = useState([]);
-
   const filteredPatients = useMemo(() => {
     const q = searchText.trim().toLowerCase();
     const from = fromDate ? dayjs(fromDate).startOf('day') : null;
@@ -120,7 +99,7 @@ function RequestSample() {
     return patients.filter(p => {
       // 1) date range on created_at
       if (p.createdAt) {
-        const created = dayjs(p.createdAt); // handles the +05:30 offset
+        const created = dayjs(p.createdAt);
         if (from && created.isBefore(from)) return false;
         if (to && created.isAfter(to)) return false;
       }
@@ -183,54 +162,52 @@ function RequestSample() {
     return days;
   }, [selectedMonth]);
 
-  // Allowable range (today → +15 days)
+  // Allowable range (today -> +15 days)
   const lastAllowed = today.add(15, 'day');
   const isDateActive = date =>
     !date.isBefore(today, 'day') && !date.isAfter(lastAllowed, 'day');
 
-  // INITIAL SCROLL LOGIC (Left Alignment for both lists)
+  // Scroll the date list to the selected date (today on create, saved date on edit)
   useEffect(() => {
-    // 1. Scroll Date List (Left alignment)
-    if (isDateListReady && monthDates.length > 0) {
-      const todayIndex = monthDates.findIndex(d => d.isSame(today, 'day'));
+    if (!isDateListReady || monthDates.length === 0) return;
 
-      if (todayIndex >= 0 && dateListRef.current) {
-        const delayScroll = setTimeout(() => {
-          try {
-            dateListRef.current.scrollToIndex({
-              index: todayIndex,
-              animated: false,
-              viewPosition: 0,
-            });
-          } catch (e) {
-            dateListRef.current.scrollToOffset({
-              offset: todayIndex * 55,
-              animated: false,
-            });
-          }
-        }, 50);
+    const index = monthDates.findIndex(d => d.isSame(selectedDate, 'day'));
+    if (index < 0 || !dateListRef.current) return;
 
-        return () => clearTimeout(delayScroll);
+    const t = setTimeout(() => {
+      try {
+        dateListRef.current.scrollToIndex({
+          index,
+          animated: false,
+          viewPosition: 0,
+        });
+      } catch (e) {
+        dateListRef.current?.scrollToOffset({
+          offset: index * 55,
+          animated: false,
+        });
       }
-    }
+    }, 50);
 
-    // 2. Scroll Month List (Left alignment)
-    if (monthListRef.current) {
-      const currentMonthIndex = today.month();
-
-      const delayMonthScroll = setTimeout(() => {
-        try {
-          monthListRef.current.scrollToIndex({
-            index: currentMonthIndex,
-            animated: false,
-            viewPosition: 0,
-          });
-        } catch {}
-      }, 50);
-
-      return () => clearTimeout(delayMonthScroll);
-    }
+    return () => clearTimeout(t);
   }, [monthDates, isDateListReady]);
+
+  // Scroll the month list to the selected month
+  useEffect(() => {
+    if (!monthListRef.current) return;
+
+    const t = setTimeout(() => {
+      try {
+        monthListRef.current.scrollToIndex({
+          index: selectedMonth,
+          animated: false,
+          viewPosition: 0,
+        });
+      } catch {}
+    }, 50);
+
+    return () => clearTimeout(t);
+  }, [selectedMonth]);
 
   // Auto-update active month when user scrolls horizontally
   const handleScroll = event => {
@@ -242,7 +219,6 @@ function RequestSample() {
       const newMonth = dateAtIndex.month();
       setSelectedMonth(newMonth);
 
-      // Scroll month bar to keep active month visible (Left alignment)
       if (monthListRef.current) {
         try {
           monthListRef.current.scrollToIndex({
@@ -255,52 +231,27 @@ function RequestSample() {
     }
   };
 
-  // Scroll to left when new date is selected
-  //   const handleSelectDate = (date, index) => {
-  //     setSelectedDate(date);
-  //     setSelectedMonth(date.month());
-  //     setSelectedTime(null);
-
-  //     setTimeout(() => {
-  //       if (dateListRef.current) {
-  //         try {
-  //           dateListRef.current.scrollToIndex({
-  //             index,
-  //             animated: true,
-  //             viewPosition: 0,
-  //           });
-  //         } catch {}
-  //       }
-  //     }, 100);
-
-  //     // Ensure active month visible (Left alignment)
-  //     if (monthListRef.current) {
-  //       try {
-  //         monthListRef.current.scrollToIndex({
-  //           index: date.month(),
-  //           animated: true,
-  //           viewPosition: 0,
-  //         });
-  //       } catch {}
-  //     }
-  //   };
   const handleSelectDate = (date, index) => {
     setSelectedDate(date);
     setSelectedMonth(date.month());
 
     setTimeout(() => {
-      dateListRef.current?.scrollToIndex({
-        index,
+      try {
+        dateListRef.current?.scrollToIndex({
+          index,
+          animated: true,
+          viewPosition: 0,
+        });
+      } catch {}
+    }, 100);
+
+    try {
+      monthListRef.current?.scrollToIndex({
+        index: date.month(),
         animated: true,
         viewPosition: 0,
       });
-    }, 100);
-
-    monthListRef.current?.scrollToIndex({
-      index: date.month(),
-      animated: true,
-      viewPosition: 0,
-    });
+    } catch {}
   };
 
   // "1998-01-01" -> "28Y-10M-22D"
@@ -314,16 +265,6 @@ function RequestSample() {
     return `${years}Y-${months}M-${days}D`;
   };
 
-  //   const mapPatient = (r, i) => ({
-  //     id: String(r.id ?? i),
-  //     name: `${r.patient?.title ?? ''} ${r.patient?.patient_name ?? ''}`.trim(),
-  //     gender: r.patient?.gender === 1 ? 'male' : 'female', // check: 1 = male, 2 = female?
-  //     code: r.investigationId ?? '',
-  //     age: calcAge(r.patient?.dob),
-  //     createdAt: r.patient?.created_at ?? r.createdAt ?? null, // add this
-  //     raw: r,
-  //   });
-
   const mapPatient = (r, i) => ({
     id: String(r.id ?? i),
     patientId: r.patientId,
@@ -335,6 +276,7 @@ function RequestSample() {
     createdAt: r.patient?.created_at ?? r.createdAt ?? null,
     raw: r,
   });
+
   // finds the array wherever it sits in the response
   const extractList = res => {
     if (Array.isArray(res)) return res;
@@ -345,6 +287,7 @@ function RequestSample() {
     const firstArray = Object.values(res || {}).find(Array.isArray);
     return firstArray ?? [];
   };
+
   const fetchPatients = async (from, to) => {
     try {
       setLoadingPatients(true);
@@ -368,7 +311,9 @@ function RequestSample() {
       console.log('B2B response:', JSON.stringify(res, null, 2));
 
       setPatients(extractList(res).map(mapPatient));
-      setSelectedIds([]);
+
+      // In edit mode keep the saved selection; in create mode start fresh
+      if (!isEdit) setSelectedIds([]);
     } catch (e) {
       console.log('fetchPatients error:', e?.response?.data || e);
       setPatients([]);
@@ -379,15 +324,62 @@ function RequestSample() {
   };
 
   const openPatientModal = () => {
-    const now = new Date();
-    setFromDate(now);
-    setToDate(now);
+    let from = new Date();
+    let to = new Date();
+
+    // Edit mode: open on the date range of the saved registrations
+    // so the saved patients show up already ticked.
+    if (isEdit && editMappings.length) {
+      const times = editMappings
+        .map(m => new Date(m.registration_created_at).getTime())
+        .filter(Boolean);
+      if (times.length) {
+        from = new Date(Math.min(...times));
+        to = new Date(Math.max(...times));
+      }
+    }
+
+    setFromDate(from);
+    setToDate(to);
     setSearchText('');
     setPatients([]);
     setPatientModal(true);
-    fetchPatients(now, now); // loads today's data right away
+    fetchPatients(from, to);
   };
+
+  // ---------- LOAD EXISTING REQUEST (edit mode) ----------
+  const loadExistingRequest = async () => {
+    try {
+      setLoadingExisting(true);
+      const res = await ClientService.getSampleRequest(requestId);
+      const d = res?.data ?? res;
+      if (!d) return;
+
+      const date = dayjs(d.request_date);
+
+      pendingTimeRef.current = d.request_time; // matched once rounds load
+      setSelectedMonth(date.month());
+      setSelectedDate(date);
+      setRemarks(d.remarks || '');
+      setPriority(Number(d.priority) === 1);
+
+      const maps = d.patient_mappings || [];
+      setEditMappings(maps);
+      setSelectedIds(maps.map(m => String(m.registration_id)));
+    } catch (e) {
+      console.log('getSampleRequest error:', e?.response?.data || e);
+      Alert.alert('Error', 'Unable to load request details');
+    } finally {
+      setLoadingExisting(false);
+    }
+  };
+
+  useEffect(() => {
+    if (isEdit) loadExistingRequest();
+  }, [requestId]);
+
   const fetchRounds = async date => {
+    const reqId = ++roundsReqRef.current;
     try {
       setLoadingRounds(true);
       setRounds([]);
@@ -409,16 +401,26 @@ function RequestSample() {
 
       const response = await ClientService.getRoundsByClientDate(params);
 
+      // ignore stale response if the date changed meanwhile
+      if (reqId !== roundsReqRef.current) return;
+
       console.log('Rounds API Response:', response);
 
       const result = Array.isArray(response) ? response : response?.data || [];
 
       setRounds(result);
+
+      // Edit mode: preselect the saved time slot
+      if (pendingTimeRef.current) {
+        const match = result.find(r => formatRange(r) === pendingTimeRef.current);
+        if (match) setSelectedTime(match);
+        pendingTimeRef.current = null;
+      }
     } catch (error) {
       console.log('Fetch rounds error:', error);
-      setRounds([]);
+      if (reqId === roundsReqRef.current) setRounds([]);
     } finally {
-      setLoadingRounds(false);
+      if (reqId === roundsReqRef.current) setLoadingRounds(false);
     }
   };
 
@@ -427,289 +429,171 @@ function RequestSample() {
       fetchRounds(selectedDate);
     }
   }, [selectedDate]);
-  // Time slots
-  const timeSlots = [
-    '09 - 10 AM',
-    '10 - 11 AM',
-    '11 AM - 12 PM',
-    '12 - 01 PM',
-    '02 - 03 PM',
-    '03 - 04 PM',
-    '04 - 05 PM',
-  ];
 
-  // Submit booking
-  //   const handleSubmit = () => {
-  //     if (!selectedDate || !selectedTime) {
-  //       Alert.alert('Please select date & time first');
-  //       return;
-  //     }
-
-  //     const bookingDetails = {
-  //       date: selectedDate.format('DD'),
-  //       month: selectedDate.format('MMMM'),
-  //       time: selectedTime,
-  //       remarks: remarks || '(none)',
-  //       priority: priority ? 'High' : 'Normal',
-  //     };
-
-  //     console.log('📅 Booking Details:', bookingDetails);
-
-  //     Alert.alert(
-  //       'Booking Confirmed',
-  //       `${selectedDate.format('MMMM')} - ${selectedDate.format(
-  //         'DD MMM YYYY',
-  //       )} — ${selectedTime}`,
-  //     );
-  //   };
-
-  // const handleSubmit = async () => {
-  //   if (!selectedDate || !selectedTime) {
-  //     Alert.alert('Required', 'Please select date and time.');
-  //     return;
-  //   }
-
-  //   if (!remarks.trim()) {
-  //     Alert.alert('Required', 'Please enter remarks.');
-  //     return;
-  //   }
-
-  //   try {
-  //     const { user_id } = await loadSession();
-
-  //     if (!user_id) {
-  //       Alert.alert('Error', 'Client ID not found.');
-  //       return;
-  //     }
-
-  //     // 1. Prepare selected booking details
-  //     const bookingDetails = {
-  //       clientId: user_id,
-  //       date: selectedDate.format('YYYY-MM-DD'),
-  //       roundId: selectedTime.id,
-  //       fromTime: selectedTime.fromTime,
-  //       toTime: selectedTime.toTime,
-  //       remarks: remarks.trim(),
-  //       priority: priority ? 'High' : 'Normal',
-  //     };
-
-  //     // 2. Print selected data
-  //     console.log(
-  //       'Booking Details:',
-  //       JSON.stringify(bookingDetails, null, 2),
-  //     );
-
-  //     // 3. Call your GET API (fetch existing request)
-  //     const response = await ClientService.getRequestedSample({
-  //       user_id,
-  //     });
-
-  //     console.log('Requested Sample:', response);
-
-  //   } catch (error) {
-  //     console.log('Submit error:', error);
-  //     Alert.alert('Error', 'Something went wrong.');
-  //   }
-  // };
-
-    const handleSubmit = async () => {
-  if (selectedIds.length === 0) {
-    Alert.alert('Required', 'Please select at least one patient.');
-    return;
-  }
-
-  if (!selectedDate || !selectedTime) {
-    Alert.alert('Required', 'Please select date and time.');
-    return;
-  }
-
-  if (!remarks.trim()) {
-    Alert.alert('Required', 'Please enter remarks.');
-    return;
-  }
-
-  try {
-    const { user_id } = await loadSession();
-
-    if (!user_id) {
-      Alert.alert('Error', 'Client ID not found.');
+  // ---------- SUBMIT (create or update) ----------
+  const handleSubmit = async () => {
+    if (selectedIds.length === 0) {
+      Alert.alert('Required', 'Please select at least one patient.');
       return;
     }
 
-    // Get selected patients
-    const selectedPatients = patients.filter(patient =>
-      selectedIds.includes(patient.id),
-    );
+    if (!selectedDate || !selectedTime) {
+      Alert.alert('Required', 'Please select date and time.');
+      return;
+    }
 
-    // Prepare patient mappings
-    const patient_mappings = selectedPatients.map(patient => ({
-      patient_id: Number(patient.patientId),
-      investigation_id: patient.code,
-      registration_id: String(patient.id),
-    }));
+    if (!remarks.trim()) {
+      Alert.alert('Required', 'Please enter remarks.');
+      return;
+    }
 
-    // Format selected round time
-    const request_time = `${dayjs(
-      `2000-01-01 ${selectedTime.fromTime}`,
-    ).format('hh:mm A')} to ${dayjs(
-      `2000-01-01 ${selectedTime.toTime}`,
-    ).format('hh:mm A')}`;
+    try {
+      setIsSubmitting(true);
 
-    // Final API payload
-    const payload = {
-      user_id: String(user_id),
+      const { user_id } = await loadSession();
 
-      request_date: selectedDate.format('YYYY-MM-DD'),
+      if (!user_id) {
+        Alert.alert('Error', 'Client ID not found.');
+        return;
+      }
 
-      request_time,
+      const request_time = formatRange(selectedTime);
 
-      remarks: remarks.trim(),
+      // ================= UPDATE =================
+      if (isEdit) {
+        // Use the loaded patient list when the patient is there,
+        // otherwise fall back to the saved mapping from the API.
+        const patient_mappings = selectedIds
+          .map(id => {
+            const p = patients.find(x => x.id === id);
+            if (p) {
+              return {
+                patient_id: Number(p.patientId),
+                investigation_id: p.code,
+                registration_id: Number(p.id),
+              };
+            }
+            const m = editMappings.find(x => String(x.registration_id) === id);
+            return m
+              ? {
+                  patient_id: Number(m.patient_id),
+                  investigation_id: m.investigation_id,
+                  registration_id: Number(m.registration_id),
+                }
+              : null;
+          })
+          .filter(Boolean);
 
-      priority: priority ? 1 : 0,
+        const updatePayload = {
+          user_id: String(user_id),
+          request_date: selectedDate.format('YYYY-MM-DD'),
+          request_time,
+          remarks: remarks.trim(),
+          priority: priority ? 1 : 0,
+          patient_mappings,
+        };
 
-      patient_mappings,
+        const updateResponse = await ClientService.updateSampleRequest(
+          requestId,
+          updatePayload,
+        );
 
-      pickUpLocation: {
-        address: 'New Town , Kolkata',
-        contact: '7878787870',
-        centerId: null,
-        clientId: Number(user_id),
-        centreName: null,
-        client_name: 'Test0003',
-        coordinates: '22.578715,88.471836',
-        locationType: 'Client Location',
-      },
+        if (updateResponse?.success === 200) {
+          Alert.alert(
+            'Success',
+            updateResponse.message || 'Sample request updated successfully.',
+            [{ text: 'OK', onPress: () => navigation.goBack() }],
+          );
+        } else {
+          Alert.alert(
+            'Error',
+            updateResponse?.message || 'Unable to update sample request.',
+          );
+        }
+        return;
+      }
 
-      dropLocation: {
-        address: 'Akhanka More',
-        centerId: 13,
-        clientId: null,
-        centreName: 'P S Abacus Main Centre',
-        client_name: null,
-        coordinates: '22.618284,88.460982',
-        locationType: 'Center Location',
-      },
-    };
-
-    console.log(
-      'FINAL SAMPLE REQUEST PAYLOAD:',
-      JSON.stringify(payload, null, 2),
-    );
-
-    // POST API CALL
-    const response = await ClientService.addSampleRequest(payload);
-
-    console.log(
-      'ADD SAMPLE REQUEST RESPONSE:',
-      JSON.stringify(response, null, 2),
-    );
-
-    if (response?.success === 200) {
-      Alert.alert(
-        'Success',
-        response.message || 'Sample request added successfully.',
+      // ================= CREATE =================
+      const selectedPatients = patients.filter(patient =>
+        selectedIds.includes(patient.id),
       );
 
-      // Clear selected form data
-      setSelectedIds([]);
-      setRemarks('');
-      setPriority(false);
+      const patient_mappings = selectedPatients.map(patient => ({
+        patient_id: Number(patient.patientId),
+        investigation_id: patient.code,
+        registration_id: String(patient.id),
+      }));
 
-      // Refresh existing requested sample list if needed
-      const updatedRequests = await ClientService.getRequestedSample({
-        user_id,
-      });
+      const payload = {
+        user_id: String(user_id),
+        request_date: selectedDate.format('YYYY-MM-DD'),
+        request_time,
+        remarks: remarks.trim(),
+        priority: priority ? 1 : 0,
+        patient_mappings,
 
-      console.log('UPDATED REQUEST LIST:', updatedRequests);
-    } else {
+        pickUpLocation: {
+          address: 'New Town , Kolkata',
+          contact: '7878787870',
+          centerId: null,
+          clientId: Number(user_id),
+          centreName: null,
+          client_name: 'Test0003',
+          coordinates: '22.578715,88.471836',
+          locationType: 'Client Location',
+        },
+
+        dropLocation: {
+          address: 'Akhanka More',
+          centerId: 13,
+          clientId: null,
+          centreName: 'P S Abacus Main Centre',
+          client_name: null,
+          coordinates: '22.618284,88.460982',
+          locationType: 'Center Location',
+        },
+      };
+
+      console.log(
+        'FINAL SAMPLE REQUEST PAYLOAD:',
+        JSON.stringify(payload, null, 2),
+      );
+
+      const response = await ClientService.addSampleRequest(payload);
+
+      console.log(
+        'ADD SAMPLE REQUEST RESPONSE:',
+        JSON.stringify(response, null, 2),
+      );
+
+      if (response?.success === 200) {
+        Alert.alert(
+          'Success',
+          response.message || 'Sample request added successfully.',
+        );
+
+        setSelectedIds([]);
+        setRemarks('');
+        setPriority(false);
+      } else {
+        Alert.alert(
+          'Error',
+          response?.message || 'Unable to add sample request.',
+        );
+      }
+    } catch (error) {
+      console.log('Submit Error:', error.response?.data || error);
+
       Alert.alert(
         'Error',
-        response?.message || 'Unable to add sample request.',
+        error.response?.data?.message || 'Something went wrong.',
       );
+    } finally {
+      setIsSubmitting(false);
     }
-  } catch (error) {
-    console.log(
-      'Submit Error:',
-      error.response?.data || error,
-    );
+  };
 
-    Alert.alert(
-      'Error',
-      error.response?.data?.message || 'Something went wrong.',
-    );
-  }
-};
-
-//   const handleSubmit = async () => {
-//     if (selectedIds.length === 0) {
-//       Alert.alert('Required', 'Please select at least one patient.');
-//       return;
-//     }
-
-//     if (!selectedDate || !selectedTime) {
-//       Alert.alert('Required', 'Please select date and time.');
-//       return;
-//     }
-
-//     if (!remarks.trim()) {
-//       Alert.alert('Required', 'Please enter remarks.');
-//       return;
-//     }
-
-//     try {
-//       const { user_id } = await loadSession();
-
-//       if (!user_id) {
-//         Alert.alert('Error', 'Client ID not found.');
-//         return;
-//       }
-
-//       // Selected patient records
-//       const selectedPatients = patients.filter(patient =>
-//         selectedIds.includes(patient.id),
-//       );
-
-//       // Patient mappings
-//       const patientMappings = selectedPatients.map(patient => ({
-//         patient_id: patient.patientId,
-//         patient_name: patient.name,
-//         dob: patient.dob,
-//         age: patient.age,
-//         gender: patient.gender === 'male' ? 'M' : 'F',
-//         investigation_id: patient.code,
-//         investigation_name: (patient.raw?.investigations || []).map(
-//           item => item.test_name,
-//         ),
-//       }));
-
-//       // Final booking data
-//       const bookingDetails = {
-//         client_id: user_id,
-//         request_date: selectedDate.format('YYYY-MM-DD'),
-//         round_id: selectedTime.id,
-//         request_time: `${dayjs(`2000-01-01 ${selectedTime.fromTime}`).format(
-//           'hh:mm A',
-//         )} to ${dayjs(`2000-01-01 ${selectedTime.toTime}`).format('hh:mm A')}`,
-//         remarks: remarks.trim(),
-//         priority: priority ? 'High' : 'Low',
-//         patient_mappings: patientMappings,
-//       };
-
-//       console.log(
-//         'FINAL SUBMIT PAYLOAD:',
-//         JSON.stringify(bookingDetails, null, 2),
-//       );
-
-//       // IMPORTANT:
-//       // Call your actual CREATE REQUEST POST API here.
-//       // getRequestedSample is only a GET API.
-//     } catch (error) {
-//       console.log('Submit error:', error);
-//       Alert.alert('Error', 'Something went wrong.');
-//     }
-//   };
-
-  // Renders
+  // ---------- RENDERS ----------
   const renderMonthItem = ({ item }) => {
     const isSelected = selectedMonth === item.id;
     return (
@@ -719,7 +603,6 @@ function RequestSample() {
           setSelectedMonth(item.id);
 
           const start = dayjs().month(item.id).startOf('month');
-
           const end = dayjs().month(item.id).endOf('month');
 
           let firstAvailableDate = null;
@@ -782,25 +665,10 @@ function RequestSample() {
     );
   };
 
-  //   const renderTimeSlot = ({ item }) => {
-  //     const isActive = selectedTime === item;
-  //     return (
-  //       <TouchableOpacity
-  //         style={[styles.timeBtn, isActive && styles.activeTimeBtn]}
-  //         onPress={() => setSelectedTime(item)}
-  //       >
-  //         <Text style={[styles.timeText, isActive && styles.activeTimeText]}>
-  //           {item}
-  //         </Text>
-  //       </TouchableOpacity>
-  //     );
-  //   };
   const renderTimeSlot = ({ item }) => {
     const isActive = selectedTime?.id === item.id;
 
-    const formatTime = time => {
-      return dayjs(`2000-01-01 ${time}`).format('hh:mm A');
-    };
+    const formatTime = time => dayjs(`2000-01-01 ${time}`).format('hh:mm A');
 
     const timeLabel = `${formatTime(item.fromTime)} - ${formatTime(
       item.toTime,
@@ -818,9 +686,7 @@ function RequestSample() {
     );
   };
 
-  // Patient Data Start
-  const [selectedIds, setSelectedIds] = useState([]);
-
+  // ---------- PATIENT MODAL ----------
   const toggleSelect = id => {
     if (selectedIds.includes(id)) {
       setSelectedIds(selectedIds.filter(i => i !== id));
@@ -828,16 +694,6 @@ function RequestSample() {
       setSelectedIds([...selectedIds, id]);
     }
   };
-
-  // const toggleSelectAll = () => {
-  //     if (selectedIds.length === patientsData.length) {
-  //         // Deselect all
-  //         setSelectedIds([]);
-  //     } else {
-  //         // Select all
-  //         setSelectedIds(patientsData.map((p) => p.id));
-  //     }
-  // };
 
   const toggleSelectAll = () => {
     const ids = filteredPatients.map(p => p.id);
@@ -850,22 +706,6 @@ function RequestSample() {
     );
   };
 
-  useEffect(() => {
-    if (fromDate) {
-      console.log('📅 From Date updated:', fromDate.toLocaleString());
-      console.log('ISO Format:', fromDate.toISOString());
-      console.log('Timestamp:', fromDate.getTime());
-    }
-  }, [fromDate]);
-
-  useEffect(() => {
-    if (toDate) {
-      console.log('📅 To Date updated:', toDate.toLocaleString());
-      console.log('ISO Format:', toDate.toISOString());
-      console.log('Timestamp:', toDate.getTime());
-    }
-  }, [toDate]);
-
   const showDatePicker = type => {
     setPickerType(type);
     setDatePickerVisibility(true);
@@ -875,25 +715,6 @@ function RequestSample() {
     setDatePickerVisibility(false);
   };
 
-  //   const handleConfirm = date => {
-  //     console.log('Selected date:', date);
-  //     if (pickerType === 'from') {
-  //       setFromDate(date);
-  //       console.log('From Date:', date.toLocaleString());
-  //     } else {
-  //       setToDate(date);
-  //       console.log('To Date:', date.toLocaleString());
-  //     }
-  //     hideDatePicker();
-  //   };
-  const handleSearch = () => {
-    Keyboard.dismiss();
-    if (!fromDate || !toDate) {
-      Alert.alert('Please select From and To date');
-      return;
-    }
-    fetchPatients(fromDate, toDate);
-  };
   const handleConfirm = date => {
     let from = fromDate;
     let to = toDate;
@@ -920,41 +741,9 @@ function RequestSample() {
     fetchPatients(from, to);
     setSearchText('');
   };
-  //   const renderItem = ({ item }) => {
-  //     const isSelected = selectedIds.includes(item.id);
-
-  //     return (
-  //       <TouchableOpacity
-  //         style={[styles.card, isSelected && styles.cardSelected]}
-  //         onPress={() => toggleSelect(item.id)}
-  //         activeOpacity={0.8}
-  //       >
-  //         <View style={styles.header}>
-  //           <Text style={styles.code}>{item.code}</Text>
-  //           <Ionicons
-  //             name={isSelected ? 'checkbox' : 'square-outline'}
-  //             size={22}
-  //             color={isSelected ? '#00A635' : '#999'}
-  //             onPress={() => toggleSelect(item.id)}
-  //           />
-  //         </View>
-  //         <View style={styles.row}>
-  //           <Text style={styles.name}>{item.name}</Text>
-  //           <Ionicons
-  //             name={item.gender === 'male' ? 'male' : 'female'}
-  //             size={18}
-  //             color={item.gender === 'male' ? '#007bff' : '#e83e8c'}
-  //           />
-  //         </View>
-  //         <Text style={styles.age}>{item.age}</Text>
-  //       </TouchableOpacity>
-  //     );
-  //   };
 
   const renderItem = ({ item }) => {
     const isSelected = selectedIds.includes(item.id);
-    const r = item.raw || {};
-    const tests = (r.investigations || []).map(t => t.test_name).join(', ');
 
     return (
       <TouchableOpacity
@@ -986,27 +775,15 @@ function RequestSample() {
             ? `  •  ${dayjs(item.createdAt).format('DD MMM YYYY')}`
             : ''}
         </Text>
-
-        {/* {!!tests && (
-        <Text style={styles.meta} numberOfLines={1}>
-          Test: {tests}
-        </Text>
-      )}
-      {!!r.refer_doctor_name && (
-        <Text style={styles.meta} numberOfLines={1}>
-          Doctor: {r.refer_doctor_name}
-        </Text>
-      )} */}
       </TouchableOpacity>
     );
   };
+
   const allSelected =
     filteredPatients.length > 0 &&
     filteredPatients.every(p => selectedIds.includes(p.id));
-  //const allSelected = selectedIds.length === patientsData.length;
-  // Patient Data Start End
 
-  // Search Placeholder change Start
+  // Search placeholder rotation
   const placeholders = [
     'Search by Patient Name',
     'Search by Investigation ID',
@@ -1022,7 +799,6 @@ function RequestSample() {
 
     return () => clearInterval(interval);
   }, []);
-  // Search Placeholder change End
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: '#FFF' }}>
@@ -1040,7 +816,9 @@ function RequestSample() {
               <View style={GlobalStyles.arrowBox}>
                 <Image source={require('../../../assets/arrow1.png')} />
               </View>
-              <Text style={GlobalStyles.titleText}>Request Sample Pickup</Text>
+              <Text style={GlobalStyles.titleText}>
+                {isEdit ? 'Edit Sample Pickup' : 'Request Sample Pickup'}
+              </Text>
             </TouchableOpacity>
             <View style={GlobalStyles.rightSection}>
               <TouchableOpacity style={{ position: 'relative' }}>
@@ -1054,21 +832,13 @@ function RequestSample() {
           </View>
         </ImageBackground>
 
-        {/* <TouchableOpacity onPress={openPatientModal} style={styles.chPtBtn}>
-          <View style={styles.chPtLeft}>
-            <Image
-              source={require('../../../assets/b2bchpticon.png')}
-              style={styles.chPtIcon}
-            />
-            <Text style={styles.chPtText}>Choose Patient</Text>
-          </View>
-          <View style={styles.chPtRight}>
-            <Text style={styles.chPtAddInv}>+{selectedIds.length}</Text>
-            <View style={styles.chPtArrow}>
-              <Ionicons name="chevron-forward" size={16} color="#000" />
-            </View>
-          </View>
-        </TouchableOpacity> */}
+        {loadingExisting && (
+          <ActivityIndicator
+            size="small"
+            color="#00A651"
+            style={{ marginVertical: 10 }}
+          />
+        )}
 
         <TouchableOpacity onPress={openPatientModal} style={styles.chPtBtn}>
           <View style={styles.chPtLeft}>
@@ -1101,6 +871,7 @@ function RequestSample() {
             showsHorizontalScrollIndicator={false}
             renderItem={renderMonthItem}
             contentContainerStyle={styles.monthList}
+            onScrollToIndexFailed={() => {}}
           />
 
           {/* Date Selection */}
@@ -1112,7 +883,7 @@ function RequestSample() {
             showsHorizontalScrollIndicator={false}
             renderItem={renderDateItem}
             contentContainerStyle={styles.dateList}
-            // Corrected calculation: width (45) + gap (10) = 55
+            // width (45) + gap (10) = 55
             getItemLayout={(_, index) => ({
               length: 55,
               offset: 55 * index,
@@ -1122,19 +893,6 @@ function RequestSample() {
             onLayout={() => setIsDateListReady(true)}
             scrollEventThrottle={16}
           />
-
-          {/* Time Slots */}
-          {/* <Text style={[styles.label, { marginTop: 10 }]}>
-            Choose Time <Text style={styles.required}>*</Text>
-          </Text>
-          <FlatList
-            data={timeSlots}
-            horizontal
-            keyExtractor={t => t}
-            showsHorizontalScrollIndicator={false}
-            renderItem={renderTimeSlot}
-            contentContainerStyle={styles.timeList}
-          /> */}
 
           {/* Time Slots */}
           <Text style={[styles.label, { marginTop: 10 }]}>
@@ -1184,11 +942,7 @@ function RequestSample() {
             />
           </View>
 
-          {/* Submit */}
-          {/* <TouchableOpacity style={styles.submitBtn} onPress={handleSubmit}>
-            <Text style={styles.submitText}>Submit</Text>
-          </TouchableOpacity> */}
-
+          {/* Submit / Update */}
           <TouchableOpacity
             style={styles.submitBtn}
             onPress={handleSubmit}
@@ -1197,11 +951,14 @@ function RequestSample() {
             {isSubmitting ? (
               <ActivityIndicator color="#fff" />
             ) : (
-              <Text style={styles.submitText}>Submit</Text>
+              <Text style={styles.submitText}>
+                {isEdit ? 'Update' : 'Submit'}
+              </Text>
             )}
           </TouchableOpacity>
         </View>
 
+        {/* Patient Modal */}
         <Modal
           transparent={true}
           visible={patientModal}
@@ -1242,7 +999,6 @@ function RequestSample() {
               </View>
 
               <ScrollView keyboardShouldPersistTaps="handled">
-                {/* From Date */}
                 {/* From Date */}
                 <View style={GlobalStyles.inpBox}>
                   <Text style={GlobalStyles.label}>From Date</Text>
@@ -1366,10 +1122,7 @@ function RequestSample() {
                               size={20}
                               color={allSelected ? '#00A635' : '#555'}
                             />
-                            <Text style={styles.selectAllText}>
-                              {' '}
-                              Select All
-                            </Text>
+                            <Text style={styles.selectAllText}> Select All</Text>
                           </TouchableOpacity>
                         ) : null
                       }
@@ -1393,6 +1146,7 @@ function RequestSample() {
     </SafeAreaView>
   );
 }
+
 export default RequestSample;
 
 const styles = StyleSheet.create({
@@ -1473,7 +1227,7 @@ const styles = StyleSheet.create({
     color: '#7D7B7B',
   },
   // Modal End
-  //
+
   chPtBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1524,7 +1278,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
-  //
+
   container: {
     paddingHorizontal: 16,
   },

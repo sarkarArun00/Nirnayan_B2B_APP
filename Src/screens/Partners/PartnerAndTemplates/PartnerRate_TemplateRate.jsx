@@ -5,7 +5,7 @@ import { GlobalStyles } from '../../../GlobalStyles';
 import { Picker } from '@react-native-picker/picker';
 import { useNavigation } from '@react-navigation/native';
 
-import AlertModal from '../../../componenets/AlertModal';
+import AlertModal from '../../../components/AlertModal';
 import PartnerService from '../../../services/partner_service'
 
 function ViewAllRates() {

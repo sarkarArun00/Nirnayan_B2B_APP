@@ -15,16 +15,28 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFocusEffect } from '@react-navigation/native';
 import { BASE_API_URL } from '../services/API';
 import ClientService from '../services/client_service';
+import AlertModal from '../components/AlertModal';
 
 const ProfileScreen = () => {
   const navigation = useNavigation();
-
+  const [showLogoutModal, setShowLogoutModal] = useState(false);
   const [userName, setUserName] = useState('');
   const [userEmail, setUserEmail] = useState('');
   const [userLastLogin, setUserLastLogin] = useState('');
   const [clientId, setClientId] = useState('');
   const [propic, setPropic] = useState('');
   const [displayName, setDisplayName] = useState('');
+
+  const handleLogout = async () => {
+    await AsyncStorage.multiRemove([
+      'token',
+      'user_id',
+      'user_name',
+      'user_email',
+      'lastLogin',
+    ]);
+    navigation.replace('Login');
+  };
 
   useEffect(() => {
     AsyncStorage.getItem('user_id').then(id => setClientId(id));
@@ -285,7 +297,30 @@ const ProfileScreen = () => {
               />
               <Text style={styles.menuText}>Settings</Text>
             </TouchableOpacity>
+
             <TouchableOpacity
+              style={styles.menuItem}
+              onPress={() => setShowLogoutModal(true)}
+            >
+              <Image
+                style={styles.menuImg}
+                source={require('../../assets/logout.png')}
+              />
+              <Text style={styles.menuText}>Log Out</Text>
+            </TouchableOpacity>
+
+            <AlertModal
+              visible={showLogoutModal}
+              type="logout"
+              message="Are you sure you want to log out?"
+              onClose={() => setShowLogoutModal(false)}
+              onConfirm={confirmed => {
+                setShowLogoutModal(false);
+                if (confirmed) handleLogout();
+              }}
+            />
+
+            {/* <TouchableOpacity
               style={styles.menuItem}
               onPress={async () => {
                 await AsyncStorage.removeItem('token');
@@ -301,7 +336,7 @@ const ProfileScreen = () => {
                 source={require('../../assets/logout.png')}
               />
               <Text style={styles.menuText}>Log Out</Text>
-            </TouchableOpacity>
+            </TouchableOpacity> */}
           </ScrollView>
 
           {/* Bottom Section */}

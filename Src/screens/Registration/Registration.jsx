@@ -28,7 +28,7 @@ import DateTimePickerModal from 'react-native-modal-datetime-picker';
 import UploadClinicalHistory from './UploadClinicalHistory';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import ClientService from '../../services/client_service';
-import AlertModal from '../../componenets/AlertModal';
+import AlertModal from '../../components/AlertModal';
 const screenWidth = Dimensions.get('window').width;
 const SCHEMA_NAME = 'nir1691144565';
 

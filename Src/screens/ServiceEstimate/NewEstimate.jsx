@@ -11,7 +11,7 @@ import SkeletonSpinner from "../../screens/SkeletonSpinner";
 import { useRoute, useFocusEffect } from '@react-navigation/native';
 import { useCallback } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import AlertModal from '../../componenets/AlertModal';
+import AlertModal from '../../components/AlertModal';
 
 function NewEstimate({ navigation }) {
     const route = useRoute();

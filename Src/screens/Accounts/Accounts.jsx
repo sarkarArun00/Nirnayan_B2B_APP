@@ -838,7 +838,7 @@ function Accounts({ navigation, route }) {
           </View>
 
           {/* Footer */}
-          <View style={styles.creditSumFooter}>
+          {/* <View style={styles.creditSumFooter}>
             <View style={styles.creditSumPendingRow}>
               <View style={styles.creditSumCountCircle}>
                 <Text
@@ -855,7 +855,7 @@ function Accounts({ navigation, route }) {
             <Text style={styles.creditSumFooterText}>
               Due Date {dueDateDisplay}
             </Text>
-          </View>
+          </View> */}
         </LinearGradient>
 
         {/* Quick Actions */}
@@ -2059,6 +2059,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#f2f2f2',
     marginBottom: 20,
+    marginTop: 18,
   },
   partDtCard: { marginBottom: 0 },
   partDtTop: { flexDirection: 'row', alignItems: 'center', marginBottom: 14 },

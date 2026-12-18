@@ -50,6 +50,9 @@ import BusinessReports from '../screens/Accounts/BusinessReports';
 import BusinessReportsDetails from '../screens/Accounts/BusinessReportsDetails';
 import PaymentHistory from '../screens/Accounts/PaymentHistory';
 import RazorpayPayment from '../screens/RazorpayPayment/RazorpayPayment';
+import NotificationsScreen from '../screens/Notification/NotificationsScreen';
+import LockAppForOverDuePayment from '../screens/OverDuePayment/LockAppForOverDuePayment';
+import OverDuePayment from '../screens/OverDuePayment/OverDuePayment';
 
 const Tab = createBottomTabNavigator();
 const Stack = createNativeStackNavigator();
@@ -177,6 +180,12 @@ const AppNavigator = () => {
         name="PartnerRateAmountPage"
         component={PartnerRateAmountPage}
       />
+      <Stack.Screen
+        name="LockAppForOverDuePayment"
+        component={LockAppForOverDuePayment}
+        options={{ gestureEnabled: false }}
+      />
+      <Stack.Screen name="OverDuePayment" component={OverDuePayment} />
       <Stack.Screen name="PatientReceipts" component={PatientReceipts} />
       <Stack.Screen name="DownloadRates" component={DownloadRates} />
       <Stack.Screen name="ServiceEstimate" component={ServiceEstimate} />
@@ -185,6 +194,7 @@ const AppNavigator = () => {
         name="ServiceInvestigations"
         component={ServiceInvestigations}
       />
+
       <Stack.Screen name="ProfilePage" component={ProfilePage} />
       <Stack.Screen name="LocationPage" component={LocationPage} />
       <Stack.Screen name="ListProduct" component={ListProduct} />
@@ -194,7 +204,17 @@ const AppNavigator = () => {
         name="TrackingInvestigation"
         component={TrackingInvestigation}
       />
+      <Stack.Screen
+        name="NotificationsModal"
+        component={NotificationsScreen}
+        options={{
+          headerShown: false,
+          presentation: 'modal', // slides up like a modal
+          animation: 'slide_from_bottom',
+        }}
+      />
 
+      <Stack.Screen name="AppTabs" component={TabNavigator} />
       <Stack.Screen name="TrackingMap" component={TrackingMap} />
       <Stack.Screen name="Accounts" component={Accounts} />
       <Stack.Screen name="CreateTicket" component={CreateTicket} />
@@ -220,7 +240,11 @@ const AppNavigator = () => {
         component={BusinessReportsDetails}
       />
       <Stack.Screen name="PaymentHistory" component={PaymentHistory} />
-      <Stack.Screen name="RazorpayPayment" component={RazorpayPayment} options={{ headerShown: false }} />
+      <Stack.Screen
+        name="RazorpayPayment"
+        component={RazorpayPayment}
+        options={{ headerShown: false }}
+      />
     </Stack.Navigator>
   );
 };

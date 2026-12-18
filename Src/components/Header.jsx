@@ -380,10 +380,15 @@ const Header = () => {
 
           {/* Notifications & Menu */}
           <View style={styles.rightSection}>
-            <TouchableOpacity style={{ position: 'relative' }}>
-              <Image source={require('../../assets/notification.png')} />
-              <View style={styles.notiDot} />
-            </TouchableOpacity>
+            <TouchableOpacity
+  style={{ position: 'relative' }}
+  onPress={() => navigation.navigate('NotificationsModal')}
+  hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+  activeOpacity={0.7}
+>
+  <Image source={require('../../assets/notification.png')} />
+  <View style={styles.notiDot} />
+</TouchableOpacity>
 
             <TouchableOpacity onPress={() => navigation.navigate('Profile')}>
               <Image source={require('../../assets/menu-bar.png')} />

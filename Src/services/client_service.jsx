@@ -52,18 +52,21 @@ const ClientService = {
       throw error;
     }
   },
-getDashboardData: async ({ clientId, fromDate, toDate }) => {
-  try {
-    const response = await apiClient.get(
-      'client/service-registration/get-dashboard-data',
-      { params: { clientId, fromDate, toDate } },
-    );
-    return response.data?.data ?? response.data;
-  } catch (error) {
-    console.log('getDashboardData error:', error.response?.data || error.message);
-    throw error;
-  }
-},
+  getDashboardData: async ({ clientId, fromDate, toDate }) => {
+    try {
+      const response = await apiClient.get(
+        'client/service-registration/get-dashboard-data',
+        { params: { clientId, fromDate, toDate } },
+      );
+      return response.data?.data ?? response.data;
+    } catch (error) {
+      console.log(
+        'getDashboardData error:',
+        error.response?.data || error.message,
+      );
+      throw error;
+    }
+  },
   createRegistration: async payload => {
     try {
       const response = await apiClient.post(
@@ -430,34 +433,45 @@ getDashboardData: async ({ clientId, fromDate, toDate }) => {
   //   }
   // },
 
+  getReportData: async ({
+    clientId,
+    fromDate,
+    toDate,
+    limit = 10,
+    page = 1,
+  }) => {
+    try {
+      // IMPORTANT: send a FLAT body. Do NOT wrap it in { params }.
+      const payload = {
+        clientId: String(clientId),
+        fromDate,
+        toDate,
+        limit,
+        page,
+      };
 
-  getReportData: async ({ clientId, fromDate, toDate, limit = 10, page = 1 }) => {
-  try {
-    // IMPORTANT: send a FLAT body. Do NOT wrap it in { params }.
-    const payload = {
-      clientId: String(clientId),
-      fromDate,
-      toDate,
-      limit,
-      page,
-    };
+      console.log('Report API Payload:', payload);
 
-    console.log('Report API Payload:', payload);
+      const response = await apiClient.post(
+        'client/service-registration/report-data',
+        payload,
+      );
 
-    const response = await apiClient.post(
-      'client/service-registration/report-data',
-      payload,
-    );
+      console.log(
+        'Report API Response:',
+        JSON.stringify(response.data, null, 2),
+      );
 
-    console.log('Report API Response:', JSON.stringify(response.data, null, 2));
-
-    // Return the full body so the screen can read data + total_count
-    return response.data;
-  } catch (error) {
-    console.log('getReportData error:', error.response?.data || error.message);
-    throw error;
-  }
-},
+      // Return the full body so the screen can read data + total_count
+      return response.data;
+    } catch (error) {
+      console.log(
+        'getReportData error:',
+        error.response?.data || error.message,
+      );
+      throw error;
+    }
+  },
 
   // ---------- Referring Doctors ---------- //
 
@@ -659,6 +673,47 @@ getDashboardData: async ({ clientId, fromDate, toDate }) => {
       throw error;
     }
   },
+
+getOverdueInvoices: async clientId => {
+  try {
+    const response = await apiClient.get(
+      `accounts/invoice/getOverdueInvoices/${clientId}`,
+    );
+
+    return response.data; // { status, message, data: [], success }
+  } catch (error) {
+    console.log('getOverdueInvoices error:', error.response?.data || error);
+    throw error;
+  }
+},
+
+  // POST: Delete Sample Request
+deleteSampleRequest: async payload => {
+  try {
+    console.log('========== DELETE SAMPLE REQUEST API ==========');
+    console.log('Request Payload:', JSON.stringify(payload, null, 2));
+
+    const response = await apiClient.post(
+      '/operation/b2b/b2b-client/deleteSampleRequest',
+      payload, // { id: 110 }
+    );
+
+    console.log(
+      'Delete Response:',
+      JSON.stringify(response.data, null, 2),
+    );
+
+    return response.data;
+  } catch (error) {
+    console.log('========== DELETE SAMPLE REQUEST ERROR ==========');
+    console.log('Error Status:', error.response?.status);
+    console.log(
+      'Error Response:',
+      JSON.stringify(error.response?.data, null, 2),
+    );
+    throw error;
+  }
+},
   //PatientEditRequest
   getPatientEditRequest: async payload => {
     try {
@@ -676,21 +731,21 @@ getDashboardData: async ({ clientId, fromDate, toDate }) => {
 
   // ---------- Notifications ---------- //
 
-  getGeneralNotifications: async params => {
-    try {
-      const response = await apiClient.get(
-        'global/notifications/getGeneralNotificationV2',
-        { params },
-      );
-      return response.data?.data ?? response.data;
-    } catch (error) {
-      console.log(
-        'getGeneralNotifications error:',
-        error.response?.data || error,
-      );
-      throw error;
-    }
-  },
+  // getGeneralNotifications: async params => {
+  //   try {
+  //     const response = await apiClient.get(
+  //       'global/notifications/getGeneralNotificationV2',
+  //       { params },
+  //     );
+  //     return response.data?.data ?? response.data;
+  //   } catch (error) {
+  //     console.log(
+  //       'getGeneralNotifications error:',
+  //       error.response?.data || error,
+  //     );
+  //     throw error;
+  //   }
+  // },
   getAllPartners: async clientId => {
     try {
       const response = await apiClient.get(
@@ -751,8 +806,7 @@ getDashboardData: async ({ clientId, fromDate, toDate }) => {
     }
   },
 
-
-    getTopPerformingPartners: async ({ from, to, limit = '1000' }) => {
+  getTopPerformingPartners: async ({ from, to, limit = '1000' }) => {
     try {
       const response = await apiClient.post(
         '/client/service-registration/top-performing-partners',
@@ -764,9 +818,9 @@ getDashboardData: async ({ clientId, fromDate, toDate }) => {
       );
 
       console.log(
-  `Top Performing Partners (${from} to ${to}):`,
-  JSON.stringify(response.data, null, 2),
-);
+        `Top Performing Partners (${from} to ${to}):`,
+        JSON.stringify(response.data, null, 2),
+      );
       return response.data;
     } catch (error) {
       console.log(
@@ -1053,6 +1107,240 @@ getDashboardData: async ({ clientId, fromDate, toDate }) => {
   },
 
   // Profile Section End //
+
+  getDenominations: async () => {
+    try {
+      const response = await apiClient.get(
+        'accounts/master/denomination/getAll',
+      );
+      return response.data?.data ?? response.data;
+    } catch (error) {
+      console.log('getDenominations error:', error.response?.data || error);
+      throw error;
+    }
+  },
+
+  // 2) Banks
+  getBanks: async () => {
+    try {
+      const response = await apiClient.get('accounts/master/bank/getAllBanks');
+      return response.data?.data ?? response.data;
+    } catch (error) {
+      console.log('getBanks error:', error.response?.data || error);
+      throw error;
+    }
+  },
+
+  // 3) Logistics employees by centre ("Received by")
+  getLogisticsByCentre: async centreId => {
+    try {
+      const response = await apiClient.post(
+        'global/employee/getAllLogisticsByCentre',
+        { centreId: String(centreId) },
+      );
+      return response.data?.data ?? response.data;
+    } catch (error) {
+      console.log('getLogisticsByCentre error:', error.response?.data || error);
+      throw error;
+    }
+  },
+
+  // 4) Invoices of a client (pending + overdue) and outstanding balance
+  getClientInvoices: async (clientId, status = '1,5') => {
+    try {
+      const response = await apiClient.get('accounts/invoice/getAll', {
+        params: { clientId, status },
+      });
+      return response.data?.data ?? response.data;
+    } catch (error) {
+      console.log('getClientInvoices error:', error.response?.data || error);
+      throw error;
+    }
+  },
+// Paste these two methods INSIDE your existing ClientService object
+// (the same object that has getClientInvoices).
+//
+// const ClientService = {
+//   getClientInvoices: async (...) => { ... },
+//   ...paste below...
+// };
+
+
+getGeneralNotifications: async (page = 1, limit = 20) => {
+  try {
+    const response = await apiClient.get(
+      'global/notifications/getGeneralNotificationV2',
+      { params: { page, limit } },
+    );
+
+    // Return the FULL body (keeps `pagination`):
+    // { status, success, data: [...], pagination: { total, page, limit, totalPages } }
+    return response.data;
+  } catch (error) {
+    console.log('getGeneralNotifications error:', error.response?.data || error);
+    throw error;
+  }
+},
+
+// GET: Get Sample Request Details
+getSampleRequest: async id => {
+  try {
+    console.log('========== GET SAMPLE REQUEST API ==========');
+    console.log('Request Method: GET');
+    console.log(
+      'Request URL:',
+      `/operation/b2b/b2b-client/getSampleRequest/${id}`,
+    );
+    console.log('Request ID:', id);
+
+    const response = await apiClient.get(
+      `/operation/b2b/b2b-client/getSampleRequest/${id}`,
+    );
+
+    console.log('========== GET SAMPLE REQUEST RESPONSE ==========');
+    console.log('Status Code:', response.status);
+    console.log('Response Headers:', response.headers);
+    console.log(
+      'Response Data:',
+      JSON.stringify(response.data, null, 2),
+    );
+
+    return response.data;
+  } catch (error) {
+    console.log('========== GET SAMPLE REQUEST ERROR ==========');
+    console.log('Error Message:', error.message);
+    console.log('Error Code:', error.code);
+    console.log('Error Status:', error.response?.status);
+    console.log('Error Headers:', error.response?.headers);
+    console.log(
+      'Error Response:',
+      JSON.stringify(error.response?.data, null, 2),
+    );
+    console.log('Full Error:', error);
+
+    throw error;
+  }
+},
+
+// POST: Update Sample Request
+updateSampleRequest: async (id, payload) => {
+  try {
+    console.log('========== UPDATE SAMPLE REQUEST API ==========');
+    console.log('Request Method: POST');
+    console.log(
+      'Request URL:',
+      `/operation/b2b/b2b-client/updateSampleRequest/${id}`,
+    );
+    console.log('Request ID:', id);
+    console.log(
+      'Request Payload:',
+      JSON.stringify(payload, null, 2),
+    );
+
+    const response = await apiClient.post(
+      `/operation/b2b/b2b-client/updateSampleRequest/${id}`,
+      payload,
+    );
+
+    console.log('========== UPDATE SAMPLE REQUEST RESPONSE ==========');
+    console.log('Status Code:', response.status);
+    console.log('Response Headers:', response.headers);
+    console.log(
+      'Response Data:',
+      JSON.stringify(response.data, null, 2),
+    );
+
+    return response.data;
+  } catch (error) {
+    console.log('========== UPDATE SAMPLE REQUEST ERROR ==========');
+    console.log('Error Message:', error.message);
+    console.log('Error Code:', error.code);
+    console.log('Error Status:', error.response?.status);
+    console.log('Error Headers:', error.response?.headers);
+    console.log(
+      'Error Response:',
+      JSON.stringify(error.response?.data, null, 2),
+    );
+    console.log('Full Error:', error);
+
+    throw error;
+  }
+},
+
+// markAsRead: async ids => {
+//   try {
+//     const idList = Array.isArray(ids) ? ids : [ids];
+//     const response = await apiClient.put(
+//       'global/notifications/getGeneralNotificationV2/markAsRead',
+//       { ids: idList },
+//     );
+//     console.log('markAsRead response:', response.data);
+//     return response.data;
+//   } catch (error) {
+//     console.log('markAsRead error:', error.response?.status, error.response?.data || error);
+//     throw error;
+//   }
+// },
+
+  // 5) Create payment (multipart/form-data)
+  // createPayment: formData =>
+  //   new Promise(async (resolve, reject) => {
+  //     try {
+  //       const token = await AsyncStorage.getItem('token'); // <-- your real token key
+  //       const base = (apiClient || '').replace(/\/+$/, '');
+  //       const url = `${base}/accounts/payment/create`;
+  //       console.log('createPayment URL:', url);
+  //       console.log('createPayment parts:', JSON.stringify(formData._parts));
+
+  //       const xhr = new XMLHttpRequest();
+  //       xhr.open('POST', url);
+  //       xhr.setRequestHeader('Accept', 'application/json');
+  //       if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+  //       // Do NOT set Content-Type: RN adds the multipart boundary itself.
+
+  //       xhr.timeout = 60000;
+  //       xhr.onload = () => {
+  //         console.log('createPayment status:', xhr.status, xhr.responseText);
+  //         let json = null;
+  //         try {
+  //           json = JSON.parse(xhr.responseText);
+  //         } catch (e) {}
+  //         if (xhr.status >= 200 && xhr.status < 300) return resolve(json);
+  //         reject({
+  //           status: xhr.status,
+  //           message: json?.message || `HTTP ${xhr.status}`,
+  //           response: { data: json },
+  //         });
+  //       };
+  //       xhr.onerror = () =>
+  //         reject({
+  //           message: 'Network error: request could not reach the server',
+  //         });
+  //       xhr.ontimeout = () => reject({ message: 'Requ est timed out' });
+  //       xhr.send(formData);
+  //     } catch (e) {
+  //       reject(e);
+  //     }
+  //   }),
+
+
+
+  createPayment: async formData => {
+  try {
+    const response = await apiClient.post(
+      'accounts/payment/create', // <-- keep your current path here
+      formData,
+      {
+        headers: { 'Content-Type': 'multipart/form-data' },
+        transformRequest: data => data, // stops axios from altering FormData on React Native
+      },
+    );
+    return response.data;
+  } catch (error) {
+    console.log('createPayment error:', error.response?.data || error);
+    throw error;
+  }
+},
 };
 
 export default ClientService;

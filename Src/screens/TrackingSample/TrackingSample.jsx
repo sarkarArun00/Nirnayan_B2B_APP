@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState, useCallback } from 'react';
 import {
   View,
   Text,
@@ -12,14 +12,16 @@ import {
   Easing,
   FlatList,
   Modal,
+  ActivityIndicator,
 } from 'react-native';
-import { useNavigation } from '@react-navigation/native';
+import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { GlobalStyles } from '../../GlobalStyles';
 import Icon from 'react-native-vector-icons/Ionicons';
 import DateTimePickerModal from 'react-native-modal-datetime-picker';
 import ClientService from '../../services/client_service';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import AlertModal from '../../components/AlertModal'; // Update this path if AlertModal is stored elsewhere.
 
 const STATUS_STYLES = {
   newrequest: {
@@ -69,12 +71,16 @@ const STATUS_STYLES = {
 const TrackingCard = ({ item, onOpenEditModal }) => {
   const navigation = useNavigation();
 
-  const statusKey = (item.status || '').toString().replace(/\s+/g, '').toLowerCase();
+  const statusKey = (item.status || '')
+    .toString()
+    .replace(/\s+/g, '')
+    .toLowerCase();
   const statusStyle = STATUS_STYLES[statusKey] || STATUS_STYLES.newrequest;
 
   // Urgent icon: from status config OR from API priority = "High"
   const isUrgent =
-    statusStyle.urgentItem || item.priority?.toString().toLowerCase() === 'high';
+    statusStyle.urgentItem ||
+    item.priority?.toString().toLowerCase() === 'high';
 
   // Blinking animation for status dot
   const blinkAnim = useRef(new Animated.Value(1)).current;
@@ -103,7 +109,12 @@ const TrackingCard = ({ item, onOpenEditModal }) => {
   return (
     <TouchableOpacity
       style={styles.card}
-      onPress={() => navigation.navigate('TrackingInvestigation')}
+      onPress={() =>
+        navigation.navigate('TrackingInvestigation', {
+          requestId: item.id,
+          trackingData: item,
+        })
+      }
     >
       <View style={styles.header}>
         <View style={styles.leftHeader}>
@@ -192,17 +203,103 @@ function TrackingSample() {
   const [pickerType, setPickerType] = useState('');
   const [sampleData, setSampleData] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [alertConfig, setAlertConfig] = useState({
+    visible: false,
+    type: 'success',
+    message: '',
+  });
+
+  const showAlert = (type, message) => {
+    setAlertConfig({ visible: true, type, message });
+  };
+
+  const closeAlert = () => {
+    setAlertConfig(prev => ({ ...prev, visible: false }));
+  };
+
+  const handleAlertConfirm = shouldConfirm => {
+    closeAlert();
+
+    if (shouldConfirm) {
+      const requestId = selectedItem?.id;
+      if (requestId) {
+        deleteRequest(requestId);
+      }
+    }
+  };
 
   const handleOpenEditModal = item => {
     setSelectedItem(item);
     setEditModalVisible(true);
+  };
 
-    console.log('Request ID:', item?.pickup_request_id);
-    console.log('Pickup:', item?.pickUpLocation?.address);
-    console.log('Drop:', item?.dropLocation?.address);
-    console.log('Patients:', item?.patient_mappings);
-    console.log('Pickup_Location:', item?.pickUpLocation?.coordinates);
-    console.log('Drop_Location:', item?.dropLocation?.coordinates);
+  // Edit -> open RequestSample in edit mode for this request
+  const handleEditPress = () => {
+    // The request id (112 in the API example). Adjust the field if yours differs.
+    const requestId = selectedItem?.id;
+
+    if (!requestId) {
+      console.log('Edit: request id not found on item:', selectedItem);
+      return;
+    }
+
+    setEditModalVisible(false);
+    navigation.navigate('RequestSample', { requestId });
+  };
+
+  // Delete -> confirm, then call deleteSampleRequest API
+  const handleDeletePress = () => {
+    const requestId = selectedItem?.id;
+
+    if (!requestId) {
+      console.log('Delete: request id not found on item:', selectedItem);
+      return;
+    }
+
+    showAlert(
+      'delete',
+      `Are you sure you want to delete ${
+        selectedItem?.pickup_request_id || 'this request'
+      }?`,
+    );
+  };
+
+  const deleteRequest = async requestId => {
+    try {
+      setIsDeleting(true);
+
+      const response = await ClientService.deleteSampleRequest({
+        id: Number(requestId),
+      });
+
+      if (response?.success === 200) {
+        // remove from the list right away, then close the modal
+        setSampleData(prev => prev.filter(item => item.id !== requestId));
+        setEditModalVisible(false);
+        setSelectedItem(null);
+        showAlert(
+          'success',
+          response.message || 'Sample request deleted successfully.',
+        );
+      } else {
+        showAlert(
+          'error',
+          response?.message || 'Unable to delete sample request.',
+        );
+      }
+    } catch (error) {
+      console.log(
+        'Delete Sample Request Error:',
+        error.response?.data || error,
+      );
+      showAlert(
+        'error',
+        error.response?.data?.message || 'Something went wrong.',
+      );
+    } finally {
+      setIsDeleting(false);
+    }
   };
 
   const showDatePicker = type => {
@@ -249,7 +346,6 @@ function TrackingSample() {
         ? [response]
         : [];
 
-      // Keep a copy of the complete response (optional)
       await AsyncStorage.setItem(
         'requestedSampleData',
         JSON.stringify(responseData),
@@ -282,9 +378,13 @@ function TrackingSample() {
     }
   };
 
-  useEffect(() => {
-    fetchRequestedSamples();
-  }, []);
+  // Reload every time this screen gains focus,
+  // so the list shows the updated request after coming back from Edit.
+  useFocusEffect(
+    useCallback(() => {
+      fetchRequestedSamples();
+    }, []),
+  );
 
   return (
     <View style={{ flex: 1, backgroundColor: '#FFF' }}>
@@ -414,24 +514,42 @@ function TrackingSample() {
               </TouchableOpacity>
 
               {/* Selected Request Details */}
-              <View style={{ paddingHorizontal: 15, paddingVertical: 10 }}>
-                <Text>Request ID: {selectedItem?.pickup_request_id}</Text>
-                <Text>Pickup: {selectedItem?.pickUpLocation?.address}</Text>
-                <Text>
-                  Pickup_LL: {selectedItem?.pickUpLocation?.coordinates}
-                </Text>
-                <Text>Drop: {selectedItem?.dropLocation?.address}</Text>
-                <Text>Drop_LL: {selectedItem?.dropLocation?.coordinates}</Text>
-                <Text>Priority: {selectedItem?.priority}</Text>
-                <Text>Status: {selectedItem?.status}</Text>
-                <Text>Patients:</Text>
+              {/* <View style={{ paddingHorizontal: 15, paddingVertical: 10 }}>
+                <ScrollView style={{ maxHeight: 220 }} nestedScrollEnabled>
+                  {selectedItem?.patient_mappings?.map((patient, index) => (
+                    <View
+                      key={`${patient.patient_id}-${patient.investigation_id}-${index}`}
+                      style={styles.patientBox}
+                    >
+                      <Text style={styles.patientName}>
+                        {index + 1}. {patient.patient_name?.trim()}
+                        {'  '}
+                        <Text style={styles.patientGender}>
+                          (
+                          {patient.gender === 'M'
+                            ? 'Male'
+                            : patient.gender === 'F'
+                            ? 'Female'
+                            : patient.gender}
+                          )
+                        </Text>
+                      </Text>
 
-                {selectedItem?.patient_mappings?.map((patient, index) => (
-                  <Text key={patient.patient_id || index}>
-                    {index + 1}. {patient.patient_name}
-                  </Text>
-                ))}
-              </View>
+                      <Text style={styles.patientMeta}>
+                        Patient ID: {patient.patient_id}
+                      </Text>
+                      <Text style={styles.patientMeta}>DOB: {patient.dob}</Text>
+                      <Text style={styles.patientMeta}>Age: {patient.age}</Text>
+                      <Text style={styles.patientMeta}>
+                        Investigation ID: {patient.investigation_id}
+                      </Text>
+                      <Text style={styles.patientMeta}>
+                        Tests: {(patient.investigation_name || []).join(', ')}
+                      </Text>
+                    </View>
+                  ))}
+                </ScrollView>
+              </View> */}
 
               <View
                 style={{
@@ -440,7 +558,8 @@ function TrackingSample() {
                   paddingVertical: 10,
                 }}
               >
-                <TouchableOpacity>
+                {/* EDIT -> opens RequestSample in edit mode */}
+                <TouchableOpacity onPress={handleEditPress}>
                   <View style={styles.editIcon}>
                     <Image
                       source={require('../../../assets/estimate-edit.png')}
@@ -454,7 +573,10 @@ function TrackingSample() {
                 <TouchableOpacity
                   onPress={() => {
                     setEditModalVisible(false);
-                    navigation.navigate('TrackingInvestigation');
+                    navigation.navigate('TrackingInvestigation', {
+                      requestId: selectedItem?.id,
+                      trackingData: selectedItem,
+                    });
                   }}
                 >
                   <View style={styles.printIcon}>
@@ -467,13 +589,20 @@ function TrackingSample() {
                   <Text style={styles.editModalText}>More Info</Text>
                 </TouchableOpacity>
 
-                <TouchableOpacity>
+                <TouchableOpacity
+                  onPress={handleDeletePress}
+                  disabled={isDeleting}
+                >
                   <View style={styles.deleteIcon}>
-                    <Image
-                      source={require('../../../assets/estimate-delete.png')}
-                      style={{ width: 28, height: 28 }}
-                      resizeMode="contain"
-                    />
+                    {isDeleting ? (
+                      <ActivityIndicator color="#fff" />
+                    ) : (
+                      <Image
+                        source={require('../../../assets/estimate-delete.png')}
+                        style={{ width: 28, height: 28 }}
+                        resizeMode="contain"
+                      />
+                    )}
                   </View>
                   <Text style={styles.editModalText}>Delete</Text>
                 </TouchableOpacity>
@@ -565,6 +694,15 @@ function TrackingSample() {
           onCancel={hideDatePicker}
         />
       </ScrollView>
+
+      {/* Reusable Alert Modal: delete confirmation, success and error */}
+      <AlertModal
+        visible={alertConfig.visible}
+        type={alertConfig.type}
+        message={alertConfig.message}
+        onClose={closeAlert}
+        onConfirm={handleAlertConfirm}
+      />
     </View>
   );
 }
@@ -657,6 +795,38 @@ const styles = StyleSheet.create({
     borderRadius: 27.5,
     justifyContent: 'center',
     alignItems: 'center',
+  },
+  patientHeading: {
+    fontFamily: 'Poppins-SemiBold',
+    fontSize: 14,
+    color: '#000',
+    marginTop: 10,
+    marginBottom: 6,
+  },
+  patientBox: {
+    backgroundColor: '#F7F7F7',
+    borderLeftWidth: 3,
+    borderLeftColor: '#00A635',
+    borderRadius: 8,
+    padding: 10,
+    marginBottom: 8,
+  },
+  patientName: {
+    fontFamily: 'Poppins-Medium',
+    fontSize: 14,
+    color: '#000',
+    marginBottom: 2,
+  },
+  patientGender: {
+    fontFamily: 'Poppins-Regular',
+    fontSize: 12,
+    color: '#7D7B7B',
+  },
+  patientMeta: {
+    fontFamily: 'Poppins-Regular',
+    fontSize: 12,
+    lineHeight: 17,
+    color: '#555',
   },
   editModalText: {
     fontFamily: 'Poppins-Medium',

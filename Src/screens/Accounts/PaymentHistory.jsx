@@ -17,6 +17,8 @@ import {
   FlatList,
   ActivityIndicator,
   RefreshControl,
+  Platform,
+  PermissionsAndroid,
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -24,8 +26,13 @@ import LinearGradient from 'react-native-linear-gradient';
 import { Picker } from '@react-native-picker/picker';
 import DateTimePickerModal from 'react-native-modal-datetime-picker';
 import Ionicons from 'react-native-vector-icons/Ionicons';
+import ReactNativeBlobUtil from 'react-native-blob-util';
 import { GlobalStyles } from '../../GlobalStyles';
+import AlertModal from '../../components/AlertModal'; // adjust path to your AlertModal file
 import ClientService from '../../services/client_service'; // adjust path to your service file
+
+// Same base URL your ClientService uses (no trailing slash)
+const BASE_URL = 'https://lims-testing-api.nirnayanhealthcare.com';
 
 const MONTHS = [
   'Jan',
@@ -43,6 +50,15 @@ const MONTHS = [
 ];
 const PAGE_SIZE = 10;
 const pad = n => String(n).padStart(2, '0');
+
+const MIME_TYPES = {
+  pdf: 'application/pdf',
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  jfif: 'image/jpeg',
+  webp: 'image/webp',
+};
 
 // "2026-11-23T09:02:06.487Z" -> "Nov 23, 2026" (device local time)
 const formatDate = str => {
@@ -89,6 +105,21 @@ function PaymentHistory({ navigation, route }) {
   const [payments, setPayments] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
+
+  // id of the payment currently downloading (to show a spinner on that row)
+  const [downloadingId, setDownloadingId] = useState(null);
+
+  // in-app preview of a downloaded file: { name, url, path, mime, isImage }
+  const [preview, setPreview] = useState(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+
+  // custom alert (AlertModal)
+  const [alertState, setAlertState] = useState({
+    visible: false,
+    type: 'success',
+    message: '',
+    file: null,
+  });
 
   // pagination: show 10 at a time, next 10 when scrolled to the bottom
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
@@ -144,7 +175,10 @@ function PaymentHistory({ navigation, route }) {
     setError(null);
     try {
       const result = await ClientService.getPaymentHistory(clientId);
-      setPayments(Array.isArray(result) ? result : []);
+
+      // works whether the service returns the array or the full { data: [...] } body
+      const list = Array.isArray(result) ? result : result?.data;
+      setPayments(Array.isArray(list) ? list : []);
     } catch (e) {
       setError(
         e?.response?.data?.message || e.message || 'Something went wrong',
@@ -155,8 +189,7 @@ function PaymentHistory({ navigation, route }) {
     }
   }, [clientId]);
 
-  // NOTE: onRefresh must be declared AFTER fetchPayments (it was declared before,
-  // which reads fetchPayments before it exists and crashes).
+  // NOTE: onRefresh must be declared AFTER fetchPayments.
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
     try {
@@ -183,6 +216,148 @@ function PaymentHistory({ navigation, route }) {
       fetchRef.current();
     }, []),
   );
+
+  // ---------- download ----------
+  // delete the temporary cache copy (Android)
+  const removeTemp = tempPath => {
+    if (tempPath) {
+      ReactNativeBlobUtil.fs.unlink(tempPath).catch(() => {});
+    }
+  };
+
+  const showAlert = (type, message, file = null) =>
+    setAlertState({ visible: true, type, message, file });
+
+  const hideAlert = () => {
+    if (alertState.file) removeTemp(alertState.file.tempPath);
+    setAlertState(a => ({ ...a, visible: false, file: null }));
+  };
+
+  // "View" button inside the download alert
+  const onAlertView = () => {
+    const file = alertState.file;
+    setAlertState(a => ({ ...a, visible: false, file: null }));
+    // small delay so the alert modal is fully closed before the preview opens (iOS)
+    if (file) setTimeout(() => handleView(file), 350);
+  };
+
+  // open a file in another app (PDF viewer etc.)
+  const openExternally = (path, mime) => {
+    if (Platform.OS === 'android') {
+      ReactNativeBlobUtil.android
+        .actionViewIntent(path, mime)
+        .catch(() => showAlert('error', 'No app found to open this file.'));
+    } else {
+      ReactNativeBlobUtil.ios.previewDocument(path);
+    }
+  };
+
+  // images open inside the app, other files (PDF) open in the system viewer
+  const handleView = file => {
+    if (file.isImage) {
+      setPreviewLoading(true);
+      setPreview(file);
+      removeTemp(file.tempPath); // preview loads from the server URL
+    } else {
+      openExternally(file.path, file.mime); // temp copy is kept so the viewer can read it
+    }
+  };
+
+  const showDownloadedAlert = file =>
+    showAlert('download', file.message, file);
+
+  const handleDownload = async item => {
+    if (!item?.attachment) {
+      showAlert('warning', 'This receipt has no file to download.');
+      return;
+    }
+    if (downloadingId) return; // one download at a time
+
+    const fileUrl = `${BASE_URL}${item.attachment}`;
+    const ext = item.attachment.split('.').pop().toLowerCase();
+    const mime = MIME_TYPES[ext] || 'application/octet-stream';
+    // CR/261204/0005 -> CR_261204_0005.webp (slashes are not allowed in file names)
+    const fileName = `${String(item.receipt_id).replace(/\//g, '_')}.${ext}`;
+    const isImage = mime.startsWith('image/');
+
+    setDownloadingId(item.payment_id);
+    try {
+      console.log('Downloading file:', fileUrl);
+
+      if (Platform.OS === 'android') {
+        // Android 9 and below permission
+        if (Platform.Version < 29) {
+          const granted = await PermissionsAndroid.request(
+            PermissionsAndroid.PERMISSIONS.WRITE_EXTERNAL_STORAGE,
+          );
+          if (granted !== PermissionsAndroid.RESULTS.GRANTED) {
+            throw new Error('Storage permission denied');
+          }
+        }
+
+        // Download into temporary cache
+        const response = await ReactNativeBlobUtil.config({
+          fileCache: true,
+          appendExt: ext,
+        }).fetch('GET', fileUrl);
+
+        const statusCode = response.info().status;
+        if (statusCode !== 200) {
+          throw new Error(`Download failed: HTTP ${statusCode}`);
+        }
+
+        const tempPath = response.path();
+
+        // Save into shared Android Downloads
+        const savedPath = await ReactNativeBlobUtil.MediaCollection.copyToMediaStore(
+          {
+            name: fileName,
+            parentFolder: 'Payment_Reports',
+            mimeType: mime,
+          },
+          'Download',
+          tempPath,
+        );
+        console.log('File saved in shared storage:', savedPath);
+
+        showDownloadedAlert({
+          name: fileName,
+          url: fileUrl,
+          path: tempPath,
+          tempPath,
+          mime,
+          isImage,
+          message: `Saved in Downloads/Payment_Reports\n\n${fileName}`,
+        });
+      } else {
+        // iOS
+        const downloadPath = `${ReactNativeBlobUtil.fs.dirs.DocumentDir}/${fileName}`;
+
+        const result = await ReactNativeBlobUtil.config({
+          path: downloadPath,
+        }).fetch('GET', fileUrl);
+
+        if (result.info().status !== 200) {
+          throw new Error(`Download failed: ${result.info().status}`);
+        }
+
+        showDownloadedAlert({
+          name: fileName,
+          url: fileUrl,
+          path: downloadPath,
+          tempPath: null, // iOS keeps the file in the app's Documents folder
+          mime,
+          isImage,
+          message: `${fileName} saved successfully.`,
+        });
+      }
+    } catch (error) {
+      console.log('Download Error:', error);
+      showAlert('error', error.message || 'Unable to download file');
+    } finally {
+      setDownloadingId(null);
+    }
+  };
 
   // ---------- filtering ----------
   const filteredPayments = useMemo(() => {
@@ -265,9 +440,10 @@ function PaymentHistory({ navigation, route }) {
   // ---------- UI ----------
   const renderTransactionItem = ({ item }) => {
     const c = getStatusColors(item.status);
+    const isDownloading = downloadingId === item.payment_id;
 
     return (
-      <TouchableOpacity style={styles.BillRow}>
+      <TouchableOpacity style={styles.BillRow} activeOpacity={0.8}>
         <View style={styles.iconCircleGreen}>
           <Image
             source={require('../../../assets/arrow-bottom.png')}
@@ -291,6 +467,25 @@ function PaymentHistory({ navigation, route }) {
             </View>
           )}
         </View>
+
+        {/* Download icon - last, on the right side (hidden when no attachment) */}
+        {!!item.attachment && (
+          <TouchableOpacity
+            style={styles.downloadBtn}
+            onPress={() => handleDownload(item)}
+            disabled={isDownloading}
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+          >
+            {isDownloading ? (
+              <ActivityIndicator size="small" color="#00A651" />
+            ) : (
+              <Image
+                style={{ width: 22, height: 22, resizeMode: 'contain' }}
+                source={require('../../../assets/filedownload.png')}
+              />
+            )}
+          </TouchableOpacity>
+        )}
       </TouchableOpacity>
     );
   };
@@ -346,7 +541,7 @@ function PaymentHistory({ navigation, route }) {
 
           <View style={styles.headerRight}>
             <TouchableOpacity style={styles.iconBtn}>
-                <Image source={require('../../../assets/notification.png')} />
+              <Image source={require('../../../assets/notification.png')} />
               <View style={styles.notiBadge} />
             </TouchableOpacity>
 
@@ -354,7 +549,7 @@ function PaymentHistory({ navigation, route }) {
               style={styles.iconBtn}
               onPress={() => navigation.navigate('Profile')}
             >
-               <Image source={require('../../../assets/menu-bar.png')} />
+              <Image source={require('../../../assets/menu-bar.png')} />
             </TouchableOpacity>
           </View>
         </View>
@@ -416,6 +611,7 @@ function PaymentHistory({ navigation, route }) {
             renderItem={renderTransactionItem}
             ListEmptyComponent={renderEmpty}
             scrollEnabled={false}
+            extraData={downloadingId}
             ItemSeparatorComponent={() => (
               <View style={{ height: 1, backgroundColor: '#DDDDDD' }} />
             )}
@@ -522,7 +718,64 @@ function PaymentHistory({ navigation, route }) {
             }
           />
         </Modal>
+        {/* Filter Modal End */}
       </ScrollView>
+
+      {/* FILE PREVIEW (opened from the "View" button in the download alert) */}
+      <Modal
+        visible={!!preview}
+        animationType="fade"
+        onRequestClose={() => setPreview(null)}
+      >
+        <View style={[styles.previewWrap, { paddingTop: insets.top + 10 }]}>
+          <View style={styles.previewHeader}>
+            <Text style={styles.previewTitle} numberOfLines={1}>
+              {preview?.name}
+            </Text>
+            <TouchableOpacity
+              style={styles.previewClose}
+              onPress={() => setPreview(null)}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            >
+              <Text style={styles.previewCloseText}>✕</Text>
+            </TouchableOpacity>
+          </View>
+
+          <View style={styles.previewBody}>
+            {!!preview && (
+              <Image
+                source={{ uri: preview.url }}
+                style={styles.previewImage}
+                resizeMode="contain"
+                onLoadEnd={() => setPreviewLoading(false)}
+              />
+            )}
+            {previewLoading && (
+              <ActivityIndicator
+                style={StyleSheet.absoluteFill}
+                size="large"
+                color="#FFFFFF"
+              />
+            )}
+          </View>
+
+          <TouchableOpacity
+            style={[styles.previewOpenBtn, { marginBottom: insets.bottom + 16 }]}
+            onPress={() => openExternally(preview.path, preview.mime)}
+          >
+            <Text style={styles.previewOpenText}>Open in another app</Text>
+          </TouchableOpacity>
+        </View>
+      </Modal>
+
+      {/* CUSTOM ALERT (download success / errors) */}
+      <AlertModal
+        visible={alertState.visible}
+        type={alertState.type}
+        message={alertState.message}
+        onClose={hideAlert}
+        onView={onAlertView}
+      />
     </View>
   );
 }
@@ -616,6 +869,14 @@ const styles = StyleSheet.create({
   rightBox: {
     alignItems: 'flex-end',
   },
+  downloadBtn: {
+    width: 26,
+    height: 26,
+    marginLeft: 12,
+    alignSelf: 'center',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
   title: {
     fontFamily: 'Poppins-Regular',
     color: '#000',
@@ -682,6 +943,57 @@ const styles = StyleSheet.create({
   resetBtn: {
     alignItems: 'center',
     paddingVertical: 14,
+  },
+
+  /* ---------- file preview ---------- */
+  previewWrap: {
+    flex: 1,
+    backgroundColor: '#000',
+  },
+  previewHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingBottom: 12,
+  },
+  previewTitle: {
+    flex: 1,
+    fontFamily: 'Poppins-Medium',
+    fontSize: 16,
+    color: '#FFF',
+  },
+  previewClose: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: 'rgba(255,255,255,0.15)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginLeft: 12,
+  },
+  previewCloseText: {
+    color: '#FFF',
+    fontSize: 16,
+  },
+  previewBody: {
+    flex: 1,
+    justifyContent: 'center',
+  },
+  previewImage: {
+    width: '100%',
+    height: '100%',
+  },
+  previewOpenBtn: {
+    alignSelf: 'center',
+    paddingVertical: 12,
+    paddingHorizontal: 28,
+    borderRadius: 12,
+    backgroundColor: '#00A651',
+  },
+  previewOpenText: {
+    fontFamily: 'Poppins-Medium',
+    fontSize: 14,
+    color: '#FFF',
   },
   resetText: {
     fontFamily: 'Poppins-Medium',

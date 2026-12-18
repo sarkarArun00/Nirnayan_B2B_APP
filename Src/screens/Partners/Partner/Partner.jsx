@@ -19,7 +19,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { GlobalStyles } from '../../../GlobalStyles';
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import { Picker } from '@react-native-picker/picker';
-import AlertModal from '../../../componenets/AlertModal';
+import AlertModal from '../../../components/AlertModal';
 import PartnerService from '../../../services/partner_service';
 import ClientService from '../../../services/client_service';
 import AsyncStorage from '@react-native-async-storage/async-storage';

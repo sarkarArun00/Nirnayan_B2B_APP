@@ -14,13 +14,15 @@ import {
   Alert,
   Platform,
   ActivityIndicator,
+  BackHandler,
   Animated,
   Easing,
+Pressable,
 } from 'react-native';
-import { useNavigation } from '@react-navigation/native';
+import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { GlobalStyles } from '../GlobalStyles';
-import Header from '../componenets/Header';
+import Header from '../components/Header';
 import PasswordWarningModal from '../screens/sliderScreens/PasswordWarningModal';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Ionicons from 'react-native-vector-icons/Ionicons';
@@ -28,6 +30,7 @@ import ClientService from '../services/client_service';
 import { calculateOverdueDays, formatDueDate } from '../utils/dateUtils';
 import { getSession } from '../utils/session';
 import LinearGradient from 'react-native-linear-gradient';
+import AnimatedTouchable from '../components/Animations';
 
 const AnimatedNumber = ({
   value = 0,
@@ -146,6 +149,67 @@ const HomeScreen = () => {
   const [overDueDays, setOverDueDays] = useState(0);
   const [dueDateDisplay, setDueDateDisplay] = useState('0');
   const [refreshing, setRefreshing] = useState(false);
+
+  // ---------- Exit app confirmation ----------
+  const [showExitToast, setShowExitToast] = useState(false);
+  const backPressTime = useRef(0);
+  const toastAnim = useRef(new Animated.Value(-100)).current;
+  const toastTimer = useRef(null);
+
+  useFocusEffect(
+    useCallback(() => {
+      const handleBackPress = () => {
+        const currentTime = Date.now();
+
+        // Exit when Back is pressed again within 2 seconds
+        if (currentTime - backPressTime.current < 2000) {
+          clearTimeout(toastTimer.current);
+          BackHandler.exitApp();
+          return true;
+        }
+
+        // First Back press: show the green confirmation toast
+        backPressTime.current = currentTime;
+        setShowExitToast(true);
+
+        toastAnim.stopAnimation();
+        Animated.spring(toastAnim, {
+          toValue: 0,
+          speed: 18,
+          bounciness: 5,
+          useNativeDriver: true,
+        }).start();
+
+        clearTimeout(toastTimer.current);
+        toastTimer.current = setTimeout(() => {
+          Animated.timing(toastAnim, {
+            toValue: -100,
+            duration: 250,
+            useNativeDriver: true,
+          }).start(({ finished }) => {
+            if (finished) {
+              setShowExitToast(false);
+              backPressTime.current = 0;
+            }
+          });
+        }, 2000);
+
+        return true;
+      };
+
+      const subscription = BackHandler.addEventListener(
+        'hardwareBackPress',
+        handleBackPress,
+      );
+
+      return () => {
+        subscription.remove();
+        clearTimeout(toastTimer.current);
+        toastAnim.stopAnimation();
+        backPressTime.current = 0;
+      };
+    }, [toastAnim]),
+  );
 
   // Used to ignore stale responses when the user changes the filter quickly
   const dashReqId = useRef(0);
@@ -435,141 +499,173 @@ const HomeScreen = () => {
           </View>
 
           {/* Dashboard Cards */}
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.scrollContent}
-          >
-            {/* Business Trends */}
-            <View style={styles.card}>
-              <ImageBackground
-                source={require('../../assets/ccard4.png')}
-                imageStyle={{ borderRadius: 12 }}
-                style={styles.cardbackground}
-                resizeMode="cover"
-              >
-                <View style={styles.icon}>
-                  <Image
-                    source={require('../../assets/icn-test1.png')}
-                    style={styles.iconImg}
-                  />
-                </View>
-                <Text style={styles.title}>Business Trends</Text>
-                <Text style={styles.Buttomtitle}>Total Business</Text>
-                {loading ? (
-                  <Text style={styles.subTitle}>...</Text>
-                ) : (
-                  <AnimatedNumber
-                    value={dashboard?.totalBusinessAmount ?? 0}
-                    style={styles.subTitle}
-                    format={n => formatINR(Math.round(n))}
-                  />
-                )}
-                {!loading && renderTrend(dashboard?.diffPercentBusiness)}
-              </ImageBackground>
-            </View>
+<ScrollView
+  horizontal
+  showsHorizontalScrollIndicator={false}
+  contentContainerStyle={styles.scrollContent}
+>
+  
+{/* Tests Registration */}
+  <AnimatedTouchable
+    activeOpacity={0.8}
+    onPress={() => navigation.navigate('PatientReceipts')}
+  >
+    <View style={styles.card}>
+      <ImageBackground
+        source={require('../../assets/card1.png')}
+        imageStyle={{ borderRadius: 12 }}
+        style={styles.cardbackground}
+        resizeMode="cover"
+      >
+        <View style={styles.icon}>
+          <Image
+            source={require('../../assets/icn-test2.png')}
+            style={styles.iconImg}
+          />
+        </View>
 
-            {/* Tests Registration */}
-            <View style={styles.card}>
-              <ImageBackground
-                source={require('../../assets/card1.png')}
-                imageStyle={{ borderRadius: 12 }}
-                style={styles.cardbackground}
-                resizeMode="cover"
-              >
-                <View style={styles.icon}>
-                  <Image
-                    source={require('../../assets/icn-test2.png')}
-                    style={styles.iconImg}
-                  />
-                </View>
-                <Text style={styles.title}>Tests Registration</Text>
-                <Text style={styles.Buttomtitle}>Total Count</Text>
-                {loading ? (
-                  <Text style={styles.subTitle}>...</Text>
-                ) : (
-                  <AnimatedNumber
-                    value={dashboard?.registrationsCurrent ?? 0}
-                    style={styles.subTitle}
-                  />
-                )}
-                {!loading && renderTrend(dashboard?.diffPercentReg)}
-              </ImageBackground>
-            </View>
+        <Text style={styles.title}>Tests Registration</Text>
+        <Text style={styles.Buttomtitle}>Total Count</Text>
 
-            {/* Ready Reports */}
-            <View style={styles.card}>
-              <ImageBackground
-                source={require('../../assets/card2.png')}
-                imageStyle={{ borderRadius: 12 }}
-                style={styles.cardbackground}
-                resizeMode="cover"
-              >
-                <View style={styles.icon}>
-                  <Image
-                    source={require('../../assets/icn-test3.png')}
-                    style={styles.iconImg}
-                  />
-                </View>
-                <Text style={styles.title}>Ready Reports</Text>
-                <Text style={styles.Buttomtitle}>Total Report</Text>
-                {loading ? (
-                  <Text style={styles.subTitle}>...</Text>
-                ) : (
-                  <AnimatedNumber
-                    value={dashboard?.totalReportDispatched ?? 0}
-                    style={styles.subTitle}
-                  />
-                )}
-                {!loading && (
-                  <View style={styles.testInc}>
-                    <AnimatedNumber
-                      value={dashboard?.totalPatient ?? 0}
-                      style={styles.testIncTitle}
-                      format={n => `Patients ${Math.round(n)}`}
-                    />
-                  </View>
-                )}
-              </ImageBackground>
-            </View>
+        {loading ? (
+          <Text style={styles.subTitle}>...</Text>
+        ) : (
+          <AnimatedNumber
+            value={dashboard?.registrationsCurrent ?? 0}
+            style={styles.subTitle}
+          />
+        )}
 
-            {/* Support Ticket */}
-            <View style={styles.card}>
-              <ImageBackground
-                source={require('../../assets/card3.png')}
-                imageStyle={{ borderRadius: 12 }}
-                style={styles.cardbackground}
-                resizeMode="cover"
-              >
-                <View style={styles.icon}>
-                  <Image
-                    source={require('../../assets/icn-test4.png')}
-                    style={styles.iconImg}
-                  />
-                </View>
-                <Text style={styles.Buttomtitle}>Support Ticket</Text>
-                <Text style={styles.Buttomtitle}>Open Tickets</Text>
-                {loading ? (
-                  <Text style={styles.subTitle}>...</Text>
-                ) : (
-                  <AnimatedNumber
-                    value={dashboard?.ticketCount ?? 0}
-                    style={styles.subTitle}
-                  />
-                )}
-                {!loading && (
-                  <View style={styles.testInc}>
-                    <AnimatedNumber
-                      value={dashboard?.highPriorityTicketCount ?? 0}
-                      style={styles.testIncTitle2}
-                      format={n => `High priority ${Math.round(n)}`}
-                    />
-                  </View>
-                )}
-              </ImageBackground>
-            </View>
-          </ScrollView>
+        {!loading && renderTrend(dashboard?.diffPercentReg)}
+      </ImageBackground>
+    </View>
+  </AnimatedTouchable>
 
+{/* Business Trends */}
+  <AnimatedTouchable
+    activeOpacity={0.8}
+    onPress={() => navigation.navigate('Accounts')}
+  >
+    <View style={styles.card}>
+      <ImageBackground
+        source={require('../../assets/ccard4.png')}
+        imageStyle={{ borderRadius: 12 }}
+        style={styles.cardbackground}
+        resizeMode="cover"
+      >
+        <View style={styles.icon}>
+          <Image
+            source={require('../../assets/icn-test1.png')}
+            style={styles.iconImg}
+          />
+        </View>
+
+        <Text style={styles.title}>Business Trends</Text>
+        <Text style={styles.Buttomtitle}>Total Business</Text>
+
+        {loading ? (
+          <Text style={styles.subTitle}>...</Text>
+        ) : (
+          <AnimatedNumber
+            value={dashboard?.totalBusinessAmount ?? 0}
+            style={styles.subTitle}
+            format={n => formatINR(Math.round(n))}
+          />
+        )}
+
+        {!loading && renderTrend(dashboard?.diffPercentBusiness)}
+      </ImageBackground>
+    </View>
+  </AnimatedTouchable>
+
+  {/* Ready Reports */}
+  <AnimatedTouchable
+    activeOpacity={0.8}
+    onPress={() => navigation.navigate('Reports')}
+  >
+    <View style={styles.card}>
+      <ImageBackground
+        source={require('../../assets/card2.png')}
+        imageStyle={{ borderRadius: 12 }}
+        style={styles.cardbackground}
+        resizeMode="cover"
+      >
+        <View style={styles.icon}>
+          <Image
+            source={require('../../assets/icn-test3.png')}
+            style={styles.iconImg}
+          />
+        </View>
+
+        <Text style={styles.title}>Ready Reports</Text>
+        <Text style={styles.Buttomtitle}>Total Report</Text>
+
+        {loading ? (
+          <Text style={styles.subTitle}>...</Text>
+        ) : (
+          <AnimatedNumber
+            value={dashboard?.totalReportDispatched ?? 0}
+            style={styles.subTitle}
+          />
+        )}
+
+        {!loading && (
+          <View style={styles.testInc}>
+            <AnimatedNumber
+              value={dashboard?.totalPatient ?? 0}
+              style={styles.testIncTitle}
+              format={n => `Patients ${Math.round(n)}`}
+            />
+          </View>
+        )}
+      </ImageBackground>
+    </View>
+  </AnimatedTouchable>
+
+  {/* Support Ticket */}
+  <AnimatedTouchable
+    activeOpacity={0.8}
+    onPress={() => navigation.navigate('TicketDashboard')}
+  >
+    <View style={styles.card}>
+      <ImageBackground
+        source={require('../../assets/card3.png')}
+        imageStyle={{ borderRadius: 12 }}
+        style={styles.cardbackground}
+        resizeMode="cover"
+      >
+        <View style={styles.icon}>
+          <Image
+            source={require('../../assets/icn-test4.png')}
+            style={styles.iconImg}
+          />
+        </View>
+
+        <Text style={styles.Buttomtitle}>Support Ticket</Text>
+        <Text style={styles.Buttomtitle}>Open Tickets</Text>
+
+        {loading ? (
+          <Text style={styles.subTitle}>...</Text>
+        ) : (
+          <AnimatedNumber
+            value={dashboard?.ticketCount ?? 0}
+            style={styles.subTitle}
+          />
+        )}
+
+        {!loading && (
+          <View style={styles.testInc}>
+            <AnimatedNumber
+              value={dashboard?.highPriorityTicketCount ?? 0}
+              style={styles.testIncTitle2}
+              format={n => `High priority ${Math.round(n)}`}
+            />
+          </View>
+        )}
+      </ImageBackground>
+    </View>
+  </AnimatedTouchable>
+</ScrollView>
           {/* Quick Actions Section */}
           <ImageBackground
             source={require('../../assets/quickaccess.png')}
@@ -760,6 +856,28 @@ const HomeScreen = () => {
         </View>
       </ScrollView>
 
+      {/* Green exit confirmation toast */}
+      {showExitToast && (
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            styles.exitToast,
+            {
+              transform: [{ translateY: toastAnim }],
+            },
+          ]}
+        >
+          <Ionicons
+            name="checkmark-circle"
+            size={23}
+            color="#FFFFFF"
+          />
+          <Text style={styles.exitToastText}>
+            Press back again to exit app
+          </Text>
+        </Animated.View>
+      )}
+
       <PasswordWarningModal
         visible={showPasswordWarning}
         message={`Password will expire in ${expDay} days`}
@@ -913,6 +1031,27 @@ const HomeScreen = () => {
 export default HomeScreen;
 
 const styles = StyleSheet.create({
+  exitToast: {
+    position: 'absolute',
+    top: 12,
+    left: 20,
+    right: 20,
+    zIndex: 9999,
+    elevation: 10,
+    backgroundColor: '#00A651',
+    paddingVertical: 14,
+    paddingHorizontal: 18,
+    borderRadius: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+  },
+  exitToastText: {
+    fontFamily: 'Poppins-SemiBold',
+    fontSize: 13,
+    color: '#FFFFFF',
+  },
   pendingInvoiceRow: {
     flexDirection: 'row',
     alignItems: 'center',

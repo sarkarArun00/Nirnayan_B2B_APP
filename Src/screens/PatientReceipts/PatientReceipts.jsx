@@ -80,124 +80,8 @@ const genderToApi = value => {
 
   return genderMap[value] ?? '';
 };
-const onDownload = async item => {
-  try {
-    const id =
-      item.service_registration_id || item.id;
+const BASE_URL = 'https://lims-testing-api.nirnayanhealthcare.com';
 
-    if (!id) {
-      Alert.alert(
-        'Error',
-        'Registration ID not found',
-      );
-      return;
-    }
-
-    // PDF API URL
-    const fileUrl =
-      `https://lims-testing-api.nirnayanhealthcare.com/client/service-registration/pdf/${id}`;
-
-    // File name
-    const fileName =  `Invoice_${item.investigationId}.pdf`;
-
-    console.log('Downloading PDF:', fileUrl);
-
-    if (Platform.OS === 'android') {
-      // Android 9 and below permission
-      if (Platform.Version < 29) {
-        const granted =
-          await PermissionsAndroid.request(
-            PermissionsAndroid.PERMISSIONS
-              .WRITE_EXTERNAL_STORAGE,
-          );
-
-        if (
-          granted !==
-          PermissionsAndroid.RESULTS.GRANTED
-        ) {
-          throw new Error(
-            'Storage permission denied',
-          );
-        }
-      }
-
-      // Download PDF into temporary cache
-      const response =
-        await ReactNativeBlobUtil.config({
-          fileCache: true,
-          appendExt: 'pdf',
-        }).fetch('GET', fileUrl);
-
-      const statusCode =
-        response.info().status;
-
-      if (statusCode !== 200) {
-        throw new Error(
-          `Download failed: HTTP ${statusCode}`,
-        );
-      }
-
-      const tempPath = response.path();
-
-      // Save PDF into shared Android Downloads
-      const savedPath =
-        await ReactNativeBlobUtil.MediaCollection
-          .copyToMediaStore(
-            {
-              name: fileName,
-              parentFolder: 'Payment_Reports',
-              mimeType: 'application/pdf',
-            },
-            'Download',
-            tempPath,
-          );
-
-      console.log(
-        'PDF saved in shared storage:',
-        savedPath,
-      );
-
-      // Delete temporary cache file
-      await ReactNativeBlobUtil.fs.unlink(
-        tempPath,
-      );
-
-      Alert.alert(
-        'Download Successful',
-        `Report saved in Downloads/Payment_Reports\n\n${fileName}`,
-      );
-    } else {
-      // iOS
-      const downloadPath =
-        `${ReactNativeBlobUtil.fs.dirs.DocumentDir}/${fileName}`;
-
-      const result =
-        await ReactNativeBlobUtil.config({
-          path: downloadPath,
-        }).fetch('GET', fileUrl);
-
-      if (result.info().status !== 200) {
-        throw new Error(
-          `PDF download failed: ${result.info().status}`,
-        );
-      }
-
-      ReactNativeBlobUtil.ios.previewDocument(
-        downloadPath,
-      );
-    }
-  } catch (error) {
-    console.log(
-      'Download PDF Error:',
-      error,
-    );
-
-    Alert.alert(
-      'Download Failed',
-      error.message || 'Unable to download PDF',
-    );
-  }
-};
 const genderToLabel = value => {
   const genderMap = {
     1: 'Male',
@@ -330,12 +214,16 @@ const getTheme = status => {
   return THEMES.DUE; // UNPAID / DUE / anything else
 };
 
+// one key used everywhere to identify a receipt while it downloads
+const getDownloadKey = item => item?.service_registration_id || item?.id;
+
 /* ---------- single receipt card ---------- */
-const ReceiptCard = ({ item, onEdit, onUpload }) => {
+const ReceiptCard = ({ item, onEdit, onUpload, onDownload, downloadingId }) => {
   const [amountIdx, setAmountIdx] = useState(0);
   const theme = getTheme(item.payment_status_flag);
   const opt = AMOUNT_OPTIONS[amountIdx];
   const age = getAgeParts(item.patient?.dob).y;
+  const isDownloading = downloadingId === getDownloadKey(item);
 
   return (
     <View
@@ -447,10 +335,13 @@ const ReceiptCard = ({ item, onEdit, onUpload }) => {
             <Text style={styles.uploadBtnText}>Upload</Text>
           </TouchableOpacity>
           <TouchableOpacity
-            style={styles.downBtn}
+            style={[styles.downBtn, { opacity: isDownloading ? 0.6 : 1 }]}
             onPress={() => onDownload(item)}
+            disabled={!!downloadingId}
           >
-            <Text style={styles.downBtnText}>Download</Text>
+            <Text style={styles.downBtnText}>
+              {isDownloading ? 'Downloading...' : 'Download'}
+            </Text>
           </TouchableOpacity>
         </View>
       </LinearGradient>
@@ -493,6 +384,11 @@ function BillReceipt() {
   const [EditRecModal, setEditRecModal] = useState(false);
   const [uploadMdl, setUploadMdl] = useState(false);
   const [activeReceipt, setActiveReceipt] = useState(null);
+  const [downloadingId, setDownloadingId] = useState(null);
+  const [alertVisible, setAlertVisible] = useState(false);
+  const [alertType, setAlertType] = useState('success');
+  const [alertMessage, setAlertMessage] = useState('');
+  const [downloadInfo, setDownloadInfo] = useState(null);
 
   // edit form
   const [editName, setEditName] = useState('');
@@ -649,9 +545,147 @@ function BillReceipt() {
     setUploadMdl(true);
   };
 
+  // eslint-disable-next-line no-unused-vars
   const openDownload = item => {
     setActiveReceipt(item);
     setDownloadModal(true);
+  };
+
+  const showAlert = (type, message) => {
+    setAlertType(type);
+    setAlertMessage(message);
+    setDownloadInfo(null);
+    setAlertVisible(true);
+  };
+
+  const showDownloadedAlert = info => {
+    setAlertType('download');
+    setAlertMessage(info.message);
+    setDownloadInfo(info);
+    setAlertVisible(true);
+  };
+
+  const closeAlert = () => {
+    setAlertVisible(false);
+    setDownloadInfo(null);
+  };
+
+  const handleViewDownloadedFile = async () => {
+    if (!downloadInfo?.path) {
+      showAlert('error', 'Downloaded file path not found.');
+      return;
+    }
+
+    try {
+      if (Platform.OS === 'android') {
+        // must be a real file path (not a content:// URI)
+        await ReactNativeBlobUtil.android.actionViewIntent(
+          downloadInfo.path,
+          downloadInfo.mime || 'application/octet-stream',
+        );
+      } else {
+        ReactNativeBlobUtil.ios.previewDocument(downloadInfo.path);
+      }
+      closeAlert();
+    } catch (error) {
+      console.log('Open downloaded file error:', error);
+      showAlert('error', error.message || 'Unable to open downloaded file.');
+    }
+  };
+
+  const handleDownload = async item => {
+    if (downloadingId) return;
+
+    const id = item?.service_registration_id || item?.id;
+    if (!id) {
+      showAlert('error', 'Registration ID not found.');
+      return;
+    }
+
+    // same PDF API that worked in the old code
+    const fileUrl = `${BASE_URL}/client/service-registration/pdf/${id}`;
+    const fileName = `Invoice_${String(
+      item.investigationId || id,
+    ).replace(/[\/\\]/g, '_')}.pdf`;
+    const mime = 'application/pdf';
+    const paymentKey = getDownloadKey(item);
+
+    setDownloadingId(paymentKey);
+    try {
+      console.log('Downloading PDF:', fileUrl);
+
+      if (Platform.OS === 'android') {
+        // Android 9 and below needs permission
+        if (Platform.Version < 29) {
+          const granted = await PermissionsAndroid.request(
+            PermissionsAndroid.PERMISSIONS.WRITE_EXTERNAL_STORAGE,
+          );
+          if (granted !== PermissionsAndroid.RESULTS.GRANTED) {
+            throw new Error('Storage permission denied');
+          }
+        }
+
+        // download into temporary cache
+        const response = await ReactNativeBlobUtil.config({
+          fileCache: true,
+          appendExt: 'pdf',
+        }).fetch('GET', fileUrl);
+
+        const statusCode = response.info().status;
+        if (statusCode !== 200) {
+          throw new Error(`Download failed: HTTP ${statusCode}`);
+        }
+
+        const tempPath = response.path();
+
+        // copy into shared Downloads/Payment_Reports
+        const savedPath =
+          await ReactNativeBlobUtil.MediaCollection.copyToMediaStore(
+            {
+              name: fileName,
+              parentFolder: 'Payment_Reports',
+              mimeType: mime,
+            },
+            'Download',
+            tempPath,
+          );
+
+        console.log('PDF saved in shared storage:', savedPath);
+
+        // temp file is kept so the "View" button can open it
+        showDownloadedAlert({
+          name: fileName,
+          url: fileUrl,
+          path: tempPath,
+          savedPath,
+          mime,
+          message: `Report saved in Downloads/Payment_Reports\n\n${fileName}`,
+        });
+      } else {
+        // iOS
+        const downloadPath = `${ReactNativeBlobUtil.fs.dirs.DocumentDir}/${fileName}`;
+        const result = await ReactNativeBlobUtil.config({
+          path: downloadPath,
+        }).fetch('GET', fileUrl);
+
+        if (result.info().status !== 200) {
+          throw new Error(`PDF download failed: ${result.info().status}`);
+        }
+
+        showDownloadedAlert({
+          name: fileName,
+          url: fileUrl,
+          path: downloadPath,
+          mime,
+          message: `${fileName} saved successfully.`,
+        });
+      }
+    } catch (error) {
+      console.log('Download PDF Error:', error);
+      showAlert('error', error.message || 'Unable to download PDF');
+    } finally {
+      setDownloadingId(null);
+    }
   };
 
   const handleEditSubmit = async () => {
@@ -1176,6 +1210,8 @@ function BillReceipt() {
                 item={item}
                 onEdit={openEdit}
                 onUpload={openUpload}
+                onDownload={handleDownload}
+                downloadingId={downloadingId}
               />
             ))}
 
@@ -1491,7 +1527,7 @@ function BillReceipt() {
           </View>
         </Modal>
 
-        {/* Download Modal */}
+        {/* Download Modal (not opened by the card right now; see openDownload) */}
         <Modal
           transparent
           visible={DownloadModal}
@@ -1512,6 +1548,7 @@ function BillReceipt() {
                 showsHorizontalScrollIndicator={false}
               >
                 <View style={styles.downloadMainWrap}>
+                  {/* TODO: set onPress to the right download for each button */}
                   <TouchableOpacity style={styles.payRecBtn}>
                     <Image
                       source={require('../../../assets/payreceipt1.png')}
@@ -1712,12 +1749,208 @@ function BillReceipt() {
             </View>
           </View>
         </Modal>
+
+        {/* Common Alert Modal: success, error, warning and download */}
+        <AlertModal
+          visible={alertVisible}
+          type={alertType}
+          message={alertMessage}
+          onClose={closeAlert}
+          onView={handleViewDownloadedFile}
+        />
       </ScrollView>
     </SafeAreaView>
   );
 }
 
 export default BillReceipt;
+
+/* ---------- reusable Alert Modal ---------- */
+const AlertModal = ({ visible, type, message, onClose, onConfirm, onView }) => {
+  const getTitle = () => {
+    switch (type) {
+      case 'success':
+        return 'Success';
+      case 'error':
+        return 'Error';
+      case 'warning':
+        return 'Warning';
+      case 'delete':
+        return 'Confirm Delete';
+      case 'logout':
+        return 'Log Out';
+      case 'download':
+        return 'Download Successful';
+      default:
+        return 'Notice';
+    }
+  };
+
+  const getColor = () => {
+    switch (type) {
+      case 'success':
+      case 'download':
+        return '#00A635';
+      case 'error':
+      case 'delete':
+      case 'logout':
+        return '#D84242';
+      case 'warning':
+        return '#DFCD00';
+      default:
+        return '#28a745';
+    }
+  };
+
+  const getGradientColors = () => {
+    switch (type) {
+      case 'error':
+      case 'delete':
+        return ['#FFC2C3', '#ffffff'];
+      case 'warning':
+      case 'logout':
+        return ['#FFEBCC', '#ffffff'];
+      default:
+        return ['#CCFFDC', '#ffffff'];
+    }
+  };
+
+  const getImage = () => {
+    switch (type) {
+      case 'error':
+        return require('../../../assets/error.png');
+      case 'warning':
+      case 'logout':
+        return require('../../../assets/warning2.png');
+      case 'delete':
+        return require('../../../assets/delete2.png');
+      default:
+        return require('../../../assets/success.png');
+    }
+  };
+
+  const isConfirmType = type === 'delete' || type === 'logout';
+  const isDownloadType = type === 'download';
+  const color = getColor();
+
+  return (
+    <Modal
+      transparent
+      visible={visible}
+      animationType="fade"
+      onRequestClose={onClose}
+    >
+      <View style={alertStyles.overlay}>
+        <View style={alertStyles.modalContainer}>
+          <LinearGradient
+            colors={getGradientColors()}
+            style={alertStyles.gradient}
+          >
+            <Image source={getImage()} style={alertStyles.image} />
+            <Text style={alertStyles.title}>{getTitle()}</Text>
+            <Text style={alertStyles.message}>{message}</Text>
+
+            {isConfirmType ? (
+              <>
+                <TouchableOpacity
+                  style={[alertStyles.okButton, { backgroundColor: color }]}
+                  onPress={() => onConfirm?.(true)}
+                >
+                  <Text style={alertStyles.okButtonText}>
+                    {type === 'logout' ? 'Yes, Log Out' : 'Yes, Delete'}
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity onPress={() => onConfirm?.(false)}>
+                  <Text style={alertStyles.secondaryText}>Cancel</Text>
+                </TouchableOpacity>
+              </>
+            ) : isDownloadType ? (
+              <>
+                <TouchableOpacity
+                  style={[alertStyles.okButton, { backgroundColor: color }]}
+                  onPress={onView}
+                >
+                  <Text style={alertStyles.okButtonText}>View</Text>
+                </TouchableOpacity>
+                <TouchableOpacity onPress={onClose}>
+                  <Text style={alertStyles.secondaryText}>Close</Text>
+                </TouchableOpacity>
+              </>
+            ) : (
+              <TouchableOpacity
+                style={[alertStyles.okButton, { backgroundColor: color }]}
+                onPress={onClose}
+              >
+                <Text style={alertStyles.okButtonText}>OK</Text>
+              </TouchableOpacity>
+            )}
+          </LinearGradient>
+        </View>
+      </View>
+    </Modal>
+  );
+};
+
+const alertStyles = StyleSheet.create({
+  overlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  modalContainer: {
+    width: '80%',
+    backgroundColor: '#fff',
+    borderRadius: 40,
+    overflow: 'hidden',
+    alignItems: 'center',
+  },
+  gradient: {
+    width: '100%',
+    padding: 40,
+  },
+  image: {
+    width: 50,
+    height: 50,
+    resizeMode: 'contain',
+    alignSelf: 'center',
+    marginBottom: 20,
+  },
+  title: {
+    fontFamily: 'Poppins-SemiBold',
+    fontSize: 18,
+    lineHeight: 20,
+    color: '#3D3D3D',
+    textAlign: 'center',
+    marginBottom: 5,
+  },
+  message: {
+    fontFamily: 'Poppins-Regular',
+    fontSize: 13,
+    color: '#3D3D3D',
+    textAlign: 'center',
+    marginBottom: 12,
+  },
+  okButton: {
+    paddingVertical: 13,
+    paddingHorizontal: 30,
+    borderRadius: 25,
+    alignSelf: 'center',
+  },
+  okButtonText: {
+    fontFamily: 'Poppins-SemiBold',
+    color: '#fff',
+    fontSize: 13,
+    textAlign: 'center',
+  },
+  secondaryText: {
+    fontFamily: 'Poppins-SemiBold',
+    fontSize: 13,
+    color: '#989898',
+    textAlign: 'center',
+    paddingTop: 15,
+  },
+});
 
 const styles = StyleSheet.create({
   // Edit Modal

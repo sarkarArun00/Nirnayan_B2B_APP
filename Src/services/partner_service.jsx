@@ -84,6 +84,21 @@ const AuthService = {
       throw error;  // re-throw original error
     }
   },
+
+  getClientInvestigations: async clientId => {
+  try {
+    const response = await apiClient.get(
+      `global/rate/client_master_v2/by-client/${clientId}`,
+    );
+    return response.data; // full body: { status, message, data: { investigations } }
+  } catch (error) {
+    console.log(
+      'getClientInvestigations error:',
+      error.response?.data || error,
+    );
+    throw error;
+  }
+},
   findByPartnerAndTemplateRateId: async (data) => {
     try {
       const response = await apiClient.post('client/partner-rate-test-mapping/findByPartnerAndTemplateRateId', data);
